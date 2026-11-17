@@ -1,76 +1,73 @@
-# 自有服务器部署（Ubuntu 24.04）
+# 自有服务器部署（Alibaba Cloud Linux 3）
 
-以下步骤使用 Ubuntu 24.04 自带的 Python 3.12 部署单台服务器；其他系统需准备 Python 3.11 或更高版本。假设域名为 `meet.example.com`，项目路径 `/opt/evidenceflow`。这是可复现部署方法，不代表当前已经部署到公网或完成商用验收。请先准备 Linux 服务器和指向其公网 IP 的域名；中国大陆服务器及网站可能需要备案，按云服务商与支付宝实际要求办理。放行 80/443 端口，不公开 8000 端口。
+本说明适用于单台 Alibaba Cloud Linux 3 服务器，使用 Python 3.11、SQLite 和一个应用进程。域名示例为 `www.serendipity-lin.cn`，安装路径为 `/opt/evidenceflow`。服务器需要能访问模型服务和支付宝；中国大陆网站的备案、支付宝产品签约以主管部门和支付宝实际要求为准。这里是操作说明，不代表项目已经部署或完成真实收款验证。
 
-## 1. 安装软件与上传代码
+现有域名承载 3820 项目，切换前请备份其数据、反向代理配置和证书。之前检查时 80/443 已被占用，而 nginx 系统服务未运行，因此先确认实际接收流量的服务和它的配置，不能假定重启 nginx 就能替换现有站点。应用的 8000 端口仅监听本机，不要对公网开放。
+
+## 1. 准备并上传文件
+
+本机执行 `python -m scripts.make_release` 生成 `release/evidenceflow-app.tar.gz`；如需将现有生产环境配置一起迁移，运行 `python -m scripts.make_private_bundle` 生成 `release/evidenceflow-private.tar`。后者含模型 API 密钥和支付宝私钥，**未加密**，只能通过可信的加密通道上传，不要上传到 GitHub、网盘公开链接或发送给他人。两个脚本不会覆盖已有文件；如需重新生成，先自行移走旧包。两份包分别上传到服务器，例如 `/root/`。部署包不包含本机已有账户、录音和数据库；若需迁移这些数据，应另行安全备份并恢复。
+
+## 2. 解压并安装依赖
+
+使用服务器终端执行（示例假定文件在 `/root/`）：
 
 ```bash
-sudo apt update
-sudo apt install -y python3 python3-venv ffmpeg nginx certbot sqlite3
-sudo useradd --system --home /opt/evidenceflow --shell /usr/sbin/nologin evidenceflow
-sudo mkdir -p /opt/evidenceflow
-```
-
-将项目目录上传到 `/opt/evidenceflow`，不要上传 `.venv/`、`data/`、测试截图，也不要将 `.env` 提交到代码仓库。进入目录后：
-
-```bash
+sudo useradd --system --home-dir /opt/evidenceflow --shell /sbin/nologin evidenceflow
+sudo tar -xzf /root/evidenceflow-app.tar.gz -C /opt
+sudo tar -xf /root/evidenceflow-private.tar -C /opt
 cd /opt/evidenceflow
-sudo python3 -m venv .venv
-sudo .venv/bin/pip install -r requirements.txt
-sudo mkdir -p data
-sudo cp -n .env.example .env
+python3.11 --version
+python3.11 -m venv .venv
+arch=$(uname -m)
+case "$arch" in x86_64|aarch64) ;; *) echo "不支持的架构: $arch"; exit 1 ;; esac
+.venv/bin/python -m pip install --no-index --find-links "vendor/wheels/$arch" --require-hashes -r requirements.lock
+mkdir -p data
 sudo chown -R evidenceflow:evidenceflow /opt/evidenceflow
-sudo chmod 600 .env
+sudo chmod 600 .env keys/*.pem
+vendor/ffmpeg/$arch/ffmpeg -version | head -1
+vendor/ffmpeg/$arch/ffprobe -version | head -1
 ```
 
-在服务器上编辑 `/opt/evidenceflow/.env`：填入现有三个 API Key；设置 `PUBLIC_BASE_URL=https://meet.example.com`、`DATA_DIR=/opt/evidenceflow/data`、`COOKIE_SECURE=true`。DeepSeek 模型默认 `deepseek-flash`。勿将密钥填进前端、截图或聊天。标准版文件识别要求火山引擎能够通过此 HTTPS 域名访问临时签名音频链接，转写任务通常在 3 小时内完成。
+如果 `evidenceflow` 系统用户已存在，不必重复创建。请使用具备写入 `/opt/evidenceflow` 权限的用户安装依赖。部署包已经包含 x86_64 和 aarch64 的 FFmpeg、FFprobe 及 Python 3.11 离线依赖；不需要 `dnf install ffmpeg`。二进制要求 glibc 2.28 或更高。x86_64 已在本机实际运行，aarch64 版本已校验下载文件和架构，但尚未在 ARM 服务器实机运行。如 Python 3.11 或 venv/pip 缺失，请按 [阿里云 Linux 3 Python 安装文档](https://help.aliyun.com/zh/alinux/support/install-a-newer-python-3-on-alibaba-cloud-linux-3)准备系统组件。
 
-## 2. 申请证书和配置 Nginx
+配置包将域名、支付宝正式网关、商家 PID、已有私钥路径及 `DATA_DIR` 配到 `.env`。若域名或部署目录改变，请同步修改配置和 systemd 文件。支付宝公私钥需保持与开放平台已登记的应用匹配，不能单独更换私钥。若选择手工配置，则复制 `.env.example` 为 `.env`，并将密钥放在仅服务账号可读的 `keys/` 目录。请勿把密钥放入前端或代码仓库。
 
-域名解析生效后，可先临时用仅监听 80 端口的 Nginx 站点或停止 Nginx 申请证书。示例使用 standalone（端口 80 必须空闲）：
-
-```bash
-sudo systemctl stop nginx
-sudo certbot certonly --standalone -d meet.example.com
-sudo systemctl start nginx
-```
-
-把 [nginx.conf](../deploy/nginx.conf) 复制到 `/etc/nginx/sites-available/evidenceflow`，将其中 `your-domain.example` 替换为实际域名。在 `/etc/nginx/nginx.conf` 的 `http {}` 中加入模板顶部的 `limit_req_zone` 定义。然后启用并检查：
-
-```bash
-sudo ln -s /etc/nginx/sites-available/evidenceflow /etc/nginx/sites-enabled/evidenceflow
-sudo nginx -t
-sudo systemctl reload nginx
-```
-
-留意默认站点和端口冲突。配置证书自动续期，并定期检查 `sudo certbot renew --dry-run`。Nginx 代理 WebSocket，HTTPS 是远程使用浏览器麦克风的必要条件。
-
-## 3. 启动服务
+## 3. 启动应用
 
 ```bash
 sudo cp deploy/evidenceflow.service /etc/systemd/system/evidenceflow.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now evidenceflow
 sudo systemctl status evidenceflow
-curl -fsS https://meet.example.com/api/health
+curl -fsS http://127.0.0.1:8000/api/health
+sudo journalctl -u evidenceflow -f
 ```
 
-查看日志：`sudo journalctl -u evidenceflow -f`。本版本使用 SQLite 和进程内后台轮询，请保持 **1 个 worker、1 台应用服务器**；扩容需先改造队列、文件存储和数据库。创建账号后可使用 README 中的管理员测试额度命令，运行时请以 `evidenceflow` 身份执行，例如：
+服务仅支持一个 worker 和一台应用服务器；扩容前需要改造数据库、后台任务队列和文件存储。创建账号后，如需人工发放测试额度，在 `/opt/evidenceflow` 下执行：
 
 ```bash
 sudo -u evidenceflow /opt/evidenceflow/.venv/bin/python -m scripts.grant_test_credits you@example.com --minutes 30 --requests 20
 ```
 
-请先 `cd /opt/evidenceflow` 再运行上述命令。不要在公网开放免费额度发放接口。
+## 4. 接入现有 HTTPS 反向代理
 
-## 4. Vibe Pay 正式配置与联调
+先用 `sudo ss -lntp` 查明 80/443 的实际进程，检查其配置和证书。将该域名现有站点的请求代理到 `http://127.0.0.1:8000`，并支持 WebSocket、至少 105 MB 上传和较长请求超时。仓库 [nginx.conf](../deploy/nginx.conf) 是 Nginx 示例：其中 `limit_req_zone` 必须放入 `http {}`，证书路径应改成服务器现有证书路径。若实际使用其他代理，按其配置方式应用相同要求。不要直接覆盖整个代理配置；切换前保存原配置、验证语法并确认回滚方法。
 
-1. 使用你的支付宝账户进入 [Vibe Pay AI 网页应用收款接入指南](https://aipay.alipay.com/docs/vibe-pay/ai-web-app-payment-qianyi/ai-web-app-payment-integration-guide.html)，完成主体认证、签约、网站信息和密钥配置。你页面显示未上线可通过首页、服务页、支付页截图申请，但收款额度和使用期限以审核为准。
-2. 自行在服务器生成应用 RSA2 密钥，私钥留在服务器，按照支付宝页面要求上传应用公钥并取得 **支付宝公钥**；二者不是同一个公钥。将两个 PEM 文件放进只有服务账号可读取的目录。别把私钥发到聊天或代码仓库。
-3. 在 `.env` 设置 `ALIPAY_APP_ID`、`ALIPAY_PRIVATE_KEY_PATH`、`ALIPAY_PUBLIC_KEY_PATH`、`ALIPAY_GATEWAY`，并设置上述 HTTPS 公网地址。注意选择沙箱或正式环境对应的 AppID、公私钥及网关，不要混用。
-4. 支付宝异步通知地址是 `https://meet.example.com/api/payments/alipay/notify`，回跳地址是 `https://meet.example.com/?payment=return`；回跳仅供展示，以经过验签、核对 AppID、订单号、金额与状态的异步通知为准。
-5. 重启服务后先进行沙箱端到端支付、重复通知、网络中断和异常金额测试，再验证正式环境的签约状态、对账和退款流程；本仓库尚未完成支付宝官方沙箱或真实交易联调。
+公网 HTTPS 配置完成后检查：
 
-## 5. 备份与安全
+```bash
+curl -fsS https://www.serendipity-lin.cn/api/health
+```
 
-使用 `sqlite3 /opt/evidenceflow/data/evidenceflow.sqlite3 '.backup /安全备份目录/evidenceflow.sqlite3'` 制作一致性备份，配合备份 `data/audio/`、`data/original/` 和部署配置；使用加密备份并定期恢复演练。保护服务器密钥和会议录音、限制 SSH 登录、保持系统更新。不要备份或分享 `.env` 和密钥到公开位置。生产使用前补充身份验证、审计、告警、退款对账和灾难恢复能力，限制开放注册与模型用量；详见 README 当前限制。
+登录后验证录音上传、模型调用及音频转写。火山引擎文件转写需要能够访问项目生成的临时签名 HTTPS 音频地址；浏览器麦克风也需要 HTTPS。SSL 证书续期、域名解析和服务器防火墙需由服务器管理员配置。
+
+## 5. 支付宝验收
+
+1. 在 [支付宝 AI 网页应用收款接入指南](https://aipay.alipay.com/docs/vibe-pay/ai-web-app-payment-qianyi/ai-web-app-payment-integration-guide.html)完成产品开通、签约、网站信息和正式密钥配置。未上线网站可按支付宝页面要求提供首页、服务页和支付页截图；额度和有效期以审核为准。
+2. 异步通知地址为 `https://www.serendipity-lin.cn/api/payments/alipay/notify`，回跳地址为 `https://www.serendipity-lin.cn/?payment=return`。回跳仅供展示；发放额度依赖经过验签和订单核对的通知或主动查单结果。
+3. 先用对应的沙箱 AppID、密钥和网关完成沙箱端到端支付、重复通知及异常金额测试，再切换回正式配置并核实签约、退款和对账流程。本机已验证正式网关的签名查单，但尚未完成真实支付和公网回调联调；上线收款前必须在服务器上实测。
+
+## 6. 备份
+
+定期使用 SQLite 的 `.backup` 命令制作一致性数据库备份，并备份整个 `/opt/evidenceflow/data/` 中的会议文件及必要的配置；将密钥与备份加密保存并演练恢复。现阶段邮箱验证码、找回密码、自助退款、完整运维监控及多机扩容尚未完成，公开商用前需要补齐；其他限制见 README。

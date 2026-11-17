@@ -4,3 +4,8 @@ __pycache__/
 .pytest_cache/
 data/
 *.pyc
+.ssh-pass
+vendor/ffmpeg/x86_64/
+vendor/ffmpeg/aarch64/
+release/
+vendor/wheels/
