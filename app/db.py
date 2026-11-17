@@ -42,6 +42,7 @@ def init():
         CREATE TABLE IF NOT EXISTS billing_cycles(order_id TEXT NOT NULL REFERENCES orders(id),cycle INTEGER NOT NULL,entitlement_id TEXT NOT NULL REFERENCES entitlements(id),PRIMARY KEY(order_id,cycle));
         CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,kind TEXT NOT NULL,amount INTEGER NOT NULL,description TEXT NOT NULL,created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS usage_allocations(usage_id TEXT NOT NULL REFERENCES usage(id),entitlement_id TEXT NOT NULL REFERENCES entitlements(id),amount INTEGER NOT NULL,PRIMARY KEY(usage_id,entitlement_id));
+        CREATE TABLE IF NOT EXISTS usage_refunds(usage_id TEXT PRIMARY KEY REFERENCES usage(id),amount REAL NOT NULL,created TEXT NOT NULL);
         ''')
         if 'original_path' not in {r['name'] for r in c.execute('PRAGMA table_info(meetings)')}:
             c.execute('ALTER TABLE meetings ADD COLUMN original_path TEXT')

@@ -64,7 +64,7 @@ def test_agent_refunds_on_provider_failure_and_summary_edit(client,monkeypatch):
     async def fail(*args,**kwargs):raise RuntimeError('temporary')
     monkeypatch.setattr(providers,'chat',fail)
     assert client.post(f'/api/threads/{tid}/messages',json={'text':'发生了什么'}).status_code==502
-    assert client.get('/api/me').json()['balance']['requests']==10
+    assert client.get('/api/me').json()['balance']['requests']==9.5
     assert client.put(f'/api/meetings/{mid}/summary',json={'text':'初版'}).status_code==200
     async def success(*args,**kwargs):return '修改版'
     monkeypatch.setattr(providers,'chat',success)
@@ -288,7 +288,7 @@ def test_transcription_automatically_summarizes_or_refunds_ai_credit(client,monk
     assert meeting['summary_state']==('failed' if summary_fails else 'done')
     assert meeting['segments'][0]['text']=='会议确定下一步'
     assert bool(meeting['summary']) is (not summary_fails)
-    assert client.get('/api/me').json()['balance']=={'minutes':2,'requests':2 if summary_fails else 1}
+    assert client.get('/api/me').json()['balance']=={'minutes':2,'requests':1.5 if summary_fails else 1}
 
 
 def test_long_transcript_summary_processes_all_segments_and_charges_per_call(client,monkeypatch):
@@ -314,7 +314,7 @@ def test_long_transcript_summary_processes_all_segments_and_charges_per_call(cli
     assert client.get('/api/me').json()['balance']['requests']==15-before['summary_units']
 
 
-def test_long_summary_failure_refunds_all_reserved_units(client,monkeypatch):
+def test_long_summary_failure_refunds_half_reserved_units(client,monkeypatch):
     import uuid
     userid=register(client,'longfail-'+uuid.uuid4().hex[:8]+'@example.test');grant(userid,minutes=3,requests=15)
     wid=client.get('/api/workspaces').json()[0]['id'];mid=client.post(f'/api/workspaces/{wid}/meetings',json={'title':'长会议失败'}).json()['id']
@@ -327,4 +327,34 @@ def test_long_summary_failure_refunds_all_reserved_units(client,monkeypatch):
     monkeypatch.setattr(providers,'chat',fail)
     assert client.get(f'/api/meetings/{mid}').json()['summary_units']>1
     assert client.post(f'/api/meetings/{mid}/summary').status_code==502
-    assert client.get('/api/me').json()['balance']['requests']==15
+    assert client.get('/api/me').json()['balance']['requests']==15-client.get(f'/api/meetings/{mid}').json()['summary_units']/2
+
+
+def test_failed_transcription_refunds_exactly_half_and_records_usage(client,monkeypatch,tmp_path):
+    import uuid
+    userid=register(client,'refund-'+uuid.uuid4().hex[:8]+'@example.test');grant(userid,minutes=3,requests=2)
+    wid=client.get('/api/workspaces').json()[0]['id'];mid=client.post(f'/api/workspaces/{wid}/meetings',json={'title':'失败'}).json()['id']
+    audio=tmp_path/'failure.wav'
+    subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i','sine=frequency=440:duration=1','-y',str(audio)],check=True)
+    with audio.open('rb') as f:assert client.post(f'/api/meetings/{mid}/audio',files={'file':('audio.wav',f,'audio/wav')}).status_code==200
+    async def fail(*args):raise RuntimeError('语音服务拒绝')
+    monkeypatch.setattr(providers,'submit_asr',fail)
+    assert client.post(f'/api/meetings/{mid}/transcribe').status_code==502
+    assert client.get('/api/me').json()['balance']['minutes']==2.5
+    usage=client.get('/api/billing').json()['usage']
+    assert len(usage)==1 and usage[0]['amount']==0.5 and usage[0]['refunded']==0.5
+
+
+def test_half_refund_is_idempotent_and_handles_multiple_packages(client):
+    import uuid
+    from app.core import charge,refund
+    userid=register(client,'split-'+uuid.uuid4().hex[:8]+'@example.test')
+    grant(userid,minutes=.5,requests=0);grant(userid,minutes=3,requests=0)
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        usage=charge(c,userid,'minutes',3,'处理失败')
+        refund(c,usage);refund(c,usage)
+        assert c.execute('SELECT SUM(minutes) n FROM entitlements WHERE user_id=?',(userid,)).fetchone()['n']==2
+        assert c.execute('SELECT amount FROM usage WHERE id=?',(usage,)).fetchone()['amount']==1.5
+        assert c.execute('SELECT SUM(amount) n FROM usage_allocations WHERE usage_id=?',(usage,)).fetchone()['n']==1.5
+        assert c.execute('SELECT amount FROM usage_refunds WHERE usage_id=?',(usage,)).fetchone()['amount']==1.5

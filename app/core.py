@@ -86,9 +86,22 @@ def charge(c,userid,kind,amount,description):
     return use
 
 def refund(c,usage_id):
-    row=c.execute('SELECT kind FROM usage WHERE id=?',(usage_id,)).fetchone()
+    """Return half of a failed, reserved usage exactly once, preserving its audit trail."""
+    row=c.execute('SELECT kind,amount FROM usage WHERE id=?',(usage_id,)).fetchone()
     if not row: return
-    for a in c.execute('SELECT * FROM usage_allocations WHERE usage_id=?',(usage_id,)).fetchall():
-        c.execute(f'UPDATE entitlements SET {row["kind"]}={row["kind"]}+? WHERE id=?',(a['amount'],a['entitlement_id']))
-    c.execute('DELETE FROM usage_allocations WHERE usage_id=?',(usage_id,))
-    c.execute('DELETE FROM usage WHERE id=?',(usage_id,))
+    amount=row['amount']/2
+    inserted=c.execute('INSERT OR IGNORE INTO usage_refunds(usage_id,amount,created) VALUES(?,?,?)',(usage_id,amount,now()))
+    if inserted.rowcount!=1:return
+    left=amount
+    # Restore the most recently consumed allocations first.
+    for a in c.execute('SELECT * FROM usage_allocations WHERE usage_id=? ORDER BY rowid DESC',(usage_id,)).fetchall():
+        restored=min(left,a['amount'])
+        c.execute(f'UPDATE entitlements SET {row["kind"]}={row["kind"]}+? WHERE id=?',(restored,a['entitlement_id']))
+        if restored==a['amount']:
+            c.execute('DELETE FROM usage_allocations WHERE usage_id=? AND entitlement_id=?',(usage_id,a['entitlement_id']))
+        else:
+            c.execute('UPDATE usage_allocations SET amount=amount-? WHERE usage_id=? AND entitlement_id=?',(restored,usage_id,a['entitlement_id']))
+        left-=restored
+        if not left:break
+    if left: raise RuntimeError('额度分配记录不完整')
+    c.execute('UPDATE usage SET amount=amount-? WHERE id=?',(amount,usage_id))

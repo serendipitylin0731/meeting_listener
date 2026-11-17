@@ -227,12 +227,13 @@ async def run_job(jobid):
                     name='发言人 '+str(speaker) if speaker is not None else '未识别发言人'
                     c.execute('INSERT INTO segments VALUES(?,?,?,?,?,?,?)',(uid(),mid,int(item.get('start_time',0)),int(item.get('end_time',0)),name,item.get('text',''),item.get('text','')))
                 try:
+                    if not os.getenv('DEEPSEEK_API','').strip(): raise HTTPException(503,'AI 服务尚未配置')
                     segs=rows(c.execute('SELECT id,start_ms,speaker,text FROM segments WHERE meeting_id=? ORDER BY start_ms',(mid,)))
                     _,units=summary_plan(segs)
                     summary_usage=charge(c,job['user_id'],'requests',units,'自动生成会议纪要')
                     summary_state='queued';error=None
                 except HTTPException as exc:
-                    if exc.status_code not in (400,402): raise
+                    if exc.status_code not in (400,402,503): raise
                     summary_usage=None;summary_state='unavailable';error='转写已完成；'+str(exc.detail)+'，未自动生成纪要。'
                 c.execute("UPDATE meetings SET status='已转写',error=? WHERE id=?",(error,mid))
                 c.execute("UPDATE jobs SET status='done',summary_state=?,summary_usage_id=? WHERE id=?",(summary_state,summary_usage,jobid))
@@ -278,6 +279,7 @@ async def resume_jobs():
 async def transcribe(mid:str,u=Depends(user)):
     base=os.getenv('PUBLIC_BASE_URL','').rstrip('/')
     if not base.startswith('https://'): raise HTTPException(503,'标准版录音识别需要配置可供火山引擎访问的 PUBLIC_BASE_URL HTTPS 网址')
+    if not os.getenv('DOUBAO_VOICE_API','').strip(): raise HTTPException(503,'录音识别服务尚未配置')
     task=str(uuid.uuid4()); deadline=int(time.time())+4*3600
     url=f'{base}/api/asr-audio/{mid}?expires={deadline}&signature={audio_signature(mid,deadline)}'
     with db() as c:
@@ -304,9 +306,12 @@ async def transcribe(mid:str,u=Depends(user)):
 @app.put('/api/segments/{sid}')
 def edit_segment(sid:str,d:SegmentEdit,u=Depends(user)):
     with db() as c:
+        c.execute('BEGIN IMMEDIATE')
         s=c.execute('SELECT * FROM segments WHERE id=?',(sid,)).fetchone()
         if not s: raise HTTPException(404,'转写不存在')
-        own_meeting(c,s['meeting_id'],u['id']);c.execute('UPDATE segments SET text=?,speaker=? WHERE id=?',(d.text,d.speaker,sid))
+        own_meeting(c,s['meeting_id'],u['id'])
+        if c.execute("SELECT 1 FROM jobs WHERE meeting_id=? AND summary_state='queued'",(s['meeting_id'],)).fetchone(): raise HTTPException(409,'纪要正在自动生成，请稍后校对转写')
+        c.execute('UPDATE segments SET text=?,speaker=? WHERE id=?',(d.text,d.speaker,sid))
     return {'ok':True}
 
 def store_summary(c,mid,segs,content):
@@ -349,11 +354,12 @@ async def run_auto_summary(jobid):
             if c.execute("SELECT 1 FROM jobs WHERE id=? AND summary_state='queued'",(jobid,)).fetchone():
                 refund(c,job['summary_usage_id'])
                 c.execute("UPDATE jobs SET summary_state='failed' WHERE id=?",(jobid,))
-                c.execute("UPDATE meetings SET error=? WHERE id=?",('自动生成纪要失败，AI 额度已退回，可稍后重试。',job['meeting_id']))
+                c.execute("UPDATE meetings SET error=? WHERE id=?",('自动生成纪要失败，已退还一半 AI 额度，可稍后重试。',job['meeting_id']))
         logger.warning('automatic summary failed for meeting %s (%s)',job['meeting_id'],type(error).__name__)
 
 @app.post('/api/meetings/{mid}/summary')
 async def make_summary(mid:str,u=Depends(user)):
+    if not os.getenv('DEEPSEEK_API','').strip(): raise HTTPException(503,'AI 服务尚未配置')
     with db() as c:
         c.execute('BEGIN IMMEDIATE');m=own_meeting(c,mid,u['id'])
         if c.execute("SELECT 1 FROM jobs WHERE meeting_id=? AND summary_state='queued'",(mid,)).fetchone(): raise HTTPException(409,'会议纪要正在自动生成')
@@ -406,6 +412,7 @@ def get_thread(tid:str,u=Depends(user)):
 @app.post('/api/threads/{tid}/messages')
 async def agent(tid:str,d:Text,u=Depends(user)):
     if len(d.text)>4000 or len(d.text.encode('utf-8'))>8000: raise HTTPException(400,'问题过长，请缩短后重试')
+    if not os.getenv('DEEPSEEK_API','').strip(): raise HTTPException(503,'AI 服务尚未配置')
     with db() as c:
         c.execute('BEGIN IMMEDIATE');t=own_thread(c,tid,u['id']); use=charge(c,u['id'],'requests',1,'Agent 问答')
         sql='SELECT s.id,s.start_ms,s.speaker,s.text,m.title,m.id meeting_id FROM segments s JOIN meetings m ON m.id=s.meeting_id WHERE m.workspace_id=?'
@@ -442,14 +449,14 @@ async def agent(tid:str,d:Text,u=Depends(user)):
 
 @app.post('/api/threads/{tid}/proposals/{mid}')
 async def proposal(tid:str,mid:str,d:Text,u=Depends(user)):
+    if not os.getenv('DEEPSEEK_API','').strip(): raise HTTPException(503,'AI 服务尚未配置')
     with db() as c:
         c.execute('BEGIN IMMEDIATE');t=own_thread(c,tid,u['id']);m=own_meeting(c,mid,u['id'])
         if t['workspace_id']!=m['workspace_id'] or (t['meeting_id'] and t['meeting_id']!=mid): raise HTTPException(403,'会议不在对话范围内')
         if len((m['summary']+d.text).encode('utf-8'))>22000: raise HTTPException(400,'纪要或修改要求过长，请缩短后重试')
-        use=charge(c,u['id'],'requests',1,'纪要修改建议');base=m['summary']
-    if not base:
-        with db() as c: refund(c,use)
-        raise HTTPException(400,'请先生成会议纪要')
+        base=m['summary']
+        if not base: raise HTTPException(400,'请先生成会议纪要')
+        use=charge(c,u['id'],'requests',1,'纪要修改建议')
     try: revised=await providers.chat([{'role':'system','content':'你是会议纪要编辑助手。只根据现有纪要和用户要求改写全文，保留来源引用，不要编造事实。直接输出修改后的完整纪要。'}, {'role':'user','content':'原纪要：\n'+base+'\n\n修改要求：'+d.text}],2200)
     except Exception as e:
         with db() as c: refund(c,use)
@@ -492,7 +499,7 @@ def add_task(mid:str,d:Text,u=Depends(user)):
 def billing(u=Depends(user)):
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
-        return {'plans':PLANS,'payment_enabled':enabled(),'payment_sandbox':sandbox_mode(),'balance':balance(c,u['id']),'entitlements':rows(c.execute('SELECT * FROM entitlements WHERE user_id=? ORDER BY created DESC',(u['id'],))),'orders':rows(c.execute('SELECT * FROM orders WHERE user_id=? ORDER BY created DESC LIMIT 100',(u['id'],))),'usage':rows(c.execute('SELECT * FROM usage WHERE user_id=? ORDER BY created DESC LIMIT 100',(u['id'],)))}
+        return {'plans':PLANS,'payment_enabled':enabled(),'payment_sandbox':sandbox_mode(),'balance':balance(c,u['id']),'entitlements':rows(c.execute('SELECT * FROM entitlements WHERE user_id=? ORDER BY created DESC',(u['id'],))),'orders':rows(c.execute('SELECT * FROM orders WHERE user_id=? ORDER BY created DESC LIMIT 100',(u['id'],))),'usage':rows(c.execute('SELECT u.*,COALESCE(r.amount,0) AS refunded FROM usage u LEFT JOIN usage_refunds r ON r.usage_id=u.id WHERE u.user_id=? ORDER BY u.created DESC LIMIT 100',(u['id'],)))}
 @app.post('/api/orders')
 def create_order(d:Order,u=Depends(user)):
     if d.plan not in PLANS: raise HTTPException(400,'套餐不存在')
