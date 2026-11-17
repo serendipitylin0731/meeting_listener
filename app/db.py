@@ -1,0 +1,48 @@
+import os, sqlite3
+from pathlib import Path
+from contextlib import contextmanager
+
+DATA = Path(os.getenv('DATA_DIR', './data')).resolve()
+DATA.mkdir(parents=True, exist_ok=True)
+DB = DATA / 'evidenceflow.sqlite3'
+
+@contextmanager
+def db():
+    con = sqlite3.connect(DB, timeout=30)
+    con.row_factory = sqlite3.Row
+    con.execute('PRAGMA foreign_keys=ON')
+    con.execute('PRAGMA busy_timeout=30000')
+    try:
+        yield con
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+def init():
+    with db() as c:
+        c.executescript('''
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE NOT NULL,password TEXT NOT NULL,name TEXT NOT NULL,created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,name TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS meetings(id TEXT PRIMARY KEY,workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,title TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',created TEXT NOT NULL,status TEXT NOT NULL DEFAULT '新建',audio_path TEXT,duration REAL,summary TEXT NOT NULL DEFAULT '',error TEXT);
+        CREATE TABLE IF NOT EXISTS segments(id TEXT PRIMARY KEY,meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,start_ms INTEGER NOT NULL,end_ms INTEGER NOT NULL,speaker TEXT NOT NULL,text TEXT NOT NULL,original TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS summary_versions(id TEXT PRIMARY KEY,meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,content TEXT NOT NULL,created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY,workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,title TEXT NOT NULL,meeting_id TEXT,created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,role TEXT NOT NULL,content TEXT NOT NULL,created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS proposals(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,base_summary TEXT NOT NULL,content TEXT NOT NULL,status TEXT NOT NULL,created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,title TEXT NOT NULL,owner TEXT NOT NULL DEFAULT '',due TEXT NOT NULL DEFAULT '',done INTEGER NOT NULL DEFAULT 0,source TEXT NOT NULL DEFAULT '');
+        CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),plan TEXT NOT NULL,amount INTEGER NOT NULL,status TEXT NOT NULL,trade_no TEXT,created TEXT NOT NULL,paid_at TEXT);
+        CREATE TABLE IF NOT EXISTS entitlements(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),order_id TEXT UNIQUE REFERENCES orders(id),plan TEXT NOT NULL,minutes INTEGER NOT NULL,requests INTEGER NOT NULL,expires TEXT NOT NULL,created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,user_id TEXT NOT NULL,usage_id TEXT NOT NULL,status TEXT NOT NULL,created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS billing_cycles(order_id TEXT NOT NULL REFERENCES orders(id),cycle INTEGER NOT NULL,entitlement_id TEXT NOT NULL REFERENCES entitlements(id),PRIMARY KEY(order_id,cycle));
+        CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,kind TEXT NOT NULL,amount INTEGER NOT NULL,description TEXT NOT NULL,created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS usage_allocations(usage_id TEXT NOT NULL REFERENCES usage(id),entitlement_id TEXT NOT NULL REFERENCES entitlements(id),amount INTEGER NOT NULL,PRIMARY KEY(usage_id,entitlement_id));
+        ''')
+        if 'original_path' not in {r['name'] for r in c.execute('PRAGMA table_info(meetings)')}:
+            c.execute('ALTER TABLE meetings ADD COLUMN original_path TEXT')
+        if 'plan_snapshot' not in {r['name'] for r in c.execute('PRAGMA table_info(orders)')}:
+            c.execute('ALTER TABLE orders ADD COLUMN plan_snapshot TEXT')

@@ -1,0 +1,94 @@
+import base64, hashlib, hmac, os, secrets, uuid, json
+from datetime import datetime, timedelta, timezone
+from fastapi import HTTPException, Request
+from .db import db
+
+def uid(): return uuid.uuid4().hex
+def now(): return datetime.now(timezone.utc).isoformat()
+def expiry(days): return (datetime.now(timezone.utc)+timedelta(days=days)).isoformat()
+def hashed(password):
+    salt=secrets.token_bytes(16)
+    key=hashlib.pbkdf2_hmac('sha256', password.encode(),salt,310000)
+    return base64.b64encode(salt+key).decode()
+def verify(password, stored):
+    try:
+        raw=base64.b64decode(stored)
+        return hmac.compare_digest(raw[16:],hashlib.pbkdf2_hmac('sha256',password.encode(),raw[:16],310000))
+    except Exception: return False
+
+def user(request: Request):
+    token=request.cookies.get('ef_session','')
+    digest=hashlib.sha256(token.encode()).hexdigest()
+    with db() as c:
+        row=c.execute('SELECT users.id,users.email,users.name FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.id=? AND expires>?',(digest,now())).fetchone()
+    if not row: raise HTTPException(401,'请先登录')
+    return dict(row)
+
+def session(c, user_id):
+    token=secrets.token_urlsafe(32)
+    c.execute('INSERT INTO sessions VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),user_id,expiry(30)))
+    return token
+
+def own_workspace(c,wid,userid):
+    row=c.execute('SELECT * FROM workspaces WHERE id=? AND user_id=?',(wid,userid)).fetchone()
+    if not row: raise HTTPException(404,'工作区不存在')
+    return row
+
+def own_meeting(c,mid,userid):
+    row=c.execute('SELECT m.* FROM meetings m JOIN workspaces w ON w.id=m.workspace_id WHERE m.id=? AND w.user_id=?',(mid,userid)).fetchone()
+    if not row: raise HTTPException(404,'会议不存在')
+    return row
+
+def own_thread(c,tid,userid):
+    row=c.execute('SELECT t.* FROM threads t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=? AND w.user_id=?',(tid,userid)).fetchone()
+    if not row: raise HTTPException(404,'对话不存在')
+    return row
+
+def add_months(date,months):
+    import calendar
+    n=date.year*12+date.month-1+months
+    year,month=divmod(n,12); month+=1
+    return date.replace(year=year,month=month,day=min(date.day,calendar.monthrange(year,month)[1]))
+
+def refresh_cycles(c,userid):
+    # Materialize only the current annual month. Expired unused months do not roll over.
+    from .pay import PLANS
+    current=datetime.now(timezone.utc)
+    orders=c.execute("SELECT * FROM orders WHERE user_id=? AND status='paid' AND plan='year'",(userid,)).fetchall()
+    for order in orders:
+        start=datetime.fromisoformat(order['paid_at'])
+        if current<start or current>=add_months(start,12): continue
+        cycle=(current.year-start.year)*12+current.month-start.month
+        if current<add_months(start,cycle): cycle-=1
+        if cycle<1 or c.execute('SELECT 1 FROM billing_cycles WHERE order_id=? AND cycle=?',(order['id'],cycle)).fetchone(): continue
+        plan=json.loads(order['plan_snapshot']) if order['plan_snapshot'] else PLANS['year']; ent=uid(); begin=add_months(start,cycle); end=add_months(start,cycle+1)
+        c.execute('INSERT INTO entitlements VALUES(?,?,?,?,?,?,?,?)',(ent,userid,None,'year',plan['minutes'],plan['requests'],end.isoformat(),begin.isoformat()))
+        c.execute('INSERT INTO billing_cycles VALUES(?,?,?)',(order['id'],cycle,ent))
+
+def balance(c,userid):
+    refresh_cycles(c,userid)
+    row=c.execute('SELECT COALESCE(SUM(minutes),0) m,COALESCE(SUM(requests),0) r FROM entitlements WHERE user_id=? AND expires>?',(userid,now())).fetchone()
+    return {'minutes':row['m'],'requests':row['r']}
+
+def charge(c,userid,kind,amount,description):
+    if kind not in ('minutes','requests') or amount<1: raise ValueError('invalid charge')
+    refresh_cycles(c,userid)
+    rows=c.execute(f'SELECT id,{kind} AS available FROM entitlements WHERE user_id=? AND expires>? AND {kind}>0 ORDER BY expires,created,id',(userid,now())).fetchall()
+    if sum(r['available'] for r in rows)<amount: raise HTTPException(402,'可用额度不足，请先购买套餐')
+    use=uid(); c.execute('INSERT INTO usage VALUES(?,?,?,?,?,?)',(use,userid,kind,amount,description,now()))
+    left=amount
+    for row in rows:
+        take=min(left,row['available'])
+        c.execute(f'UPDATE entitlements SET {kind}={kind}-? WHERE id=?',(take,row['id']))
+        c.execute('INSERT INTO usage_allocations VALUES(?,?,?)',(use,row['id'],take))
+        left-=take
+        if left==0: break
+    return use
+
+def refund(c,usage_id):
+    row=c.execute('SELECT kind FROM usage WHERE id=?',(usage_id,)).fetchone()
+    if not row: return
+    for a in c.execute('SELECT * FROM usage_allocations WHERE usage_id=?',(usage_id,)).fetchall():
+        c.execute(f'UPDATE entitlements SET {row["kind"]}={row["kind"]}+? WHERE id=?',(a['amount'],a['entitlement_id']))
+    c.execute('DELETE FROM usage_allocations WHERE usage_id=?',(usage_id,))
+    c.execute('DELETE FROM usage WHERE id=?',(usage_id,))
