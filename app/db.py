@@ -36,6 +36,7 @@ def init():
         CREATE TABLE IF NOT EXISTS proposals(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,base_summary TEXT NOT NULL,content TEXT NOT NULL,status TEXT NOT NULL,created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,title TEXT NOT NULL,owner TEXT NOT NULL DEFAULT '',due TEXT NOT NULL DEFAULT '',done INTEGER NOT NULL DEFAULT 0,source TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),plan TEXT NOT NULL,amount INTEGER NOT NULL,status TEXT NOT NULL,trade_no TEXT,created TEXT NOT NULL,paid_at TEXT);
+        CREATE TABLE IF NOT EXISTS payment_events(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),kind TEXT NOT NULL,result TEXT NOT NULL,created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS entitlements(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),order_id TEXT UNIQUE REFERENCES orders(id),plan TEXT NOT NULL,minutes INTEGER NOT NULL,requests INTEGER NOT NULL,expires TEXT NOT NULL,created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,user_id TEXT NOT NULL,usage_id TEXT NOT NULL,status TEXT NOT NULL,created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS billing_cycles(order_id TEXT NOT NULL REFERENCES orders(id),cycle INTEGER NOT NULL,entitlement_id TEXT NOT NULL REFERENCES entitlements(id),PRIMARY KEY(order_id,cycle));
@@ -46,3 +47,13 @@ def init():
             c.execute('ALTER TABLE meetings ADD COLUMN original_path TEXT')
         if 'plan_snapshot' not in {r['name'] for r in c.execute('PRAGMA table_info(orders)')}:
             c.execute('ALTER TABLE orders ADD COLUMN plan_snapshot TEXT')
+        order_fields={r['name'] for r in c.execute('PRAGMA table_info(orders)')}
+        for field in ('payment_app_id','payment_gateway','seller_id','last_checked'):
+            if field not in order_fields:
+                c.execute(f'ALTER TABLE orders ADD COLUMN {field} TEXT')
+        job_fields={r['name'] for r in c.execute('PRAGMA table_info(jobs)')}
+        if 'summary_state' not in job_fields:
+            c.execute("ALTER TABLE jobs ADD COLUMN summary_state TEXT NOT NULL DEFAULT 'none'")
+        if 'summary_usage_id' not in job_fields:
+            c.execute('ALTER TABLE jobs ADD COLUMN summary_usage_id TEXT')
+        c.execute('CREATE UNIQUE INDEX IF NOT EXISTS orders_trade_no_unique ON orders(trade_no) WHERE trade_no IS NOT NULL')

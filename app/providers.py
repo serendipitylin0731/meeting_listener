@@ -30,4 +30,6 @@ async def chat(messages,max_tokens=1500):
     async with httpx.AsyncClient(timeout=120) as client:
         resp=await client.post('https://api.deepseek.com/chat/completions',headers={'Authorization':f'Bearer {key}'},json=payload)
     if resp.status_code!=200: raise RuntimeError(f'DeepSeek 服务失败（HTTP {resp.status_code}）')
-    return resp.json()['choices'][0]['message']['content']
+    content=resp.json()['choices'][0]['message']['content']
+    if not isinstance(content,str) or not content.strip(): raise RuntimeError('DeepSeek 返回了空内容')
+    return content

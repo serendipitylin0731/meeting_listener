@@ -38,12 +38,13 @@ def test_isolation_and_transcription(client,monkeypatch,tmp_path):
     assert r.status_code==200 and r.json()['estimated_minutes']==1
     async def submit(*args): pass
     async def query(*args): return {'utterances':[{'start_time':0,'end_time':800,'text':'测试会议','additions':{'speaker':'1'}}]}
-    monkeypatch.setattr(providers,'submit_asr',submit);monkeypatch.setattr(providers,'query_asr',query)
+    async def summary(*args,**kwargs):return '# 测试纪要'
+    monkeypatch.setattr(providers,'submit_asr',submit);monkeypatch.setattr(providers,'query_asr',query);monkeypatch.setattr(providers,'chat',summary)
     r=client.post(f'/api/meetings/{mid}/transcribe');assert r.status_code==200,r.text
     import time
     for _ in range(40):
         m=client.get(f'/api/meetings/{mid}').json()
-        if m['status']=='已转写': break
+        if m['status'] in ('已转写','已完成'): break
         time.sleep(.05)
     assert m['segments'][0]['speaker']=='发言人 1'
     assert client.get('/api/me').json()['balance']['minutes']==9
@@ -79,12 +80,15 @@ def test_signed_payment_idempotent_and_amount_checked(client,monkeypatch,tmp_pat
     priv=tmp_path/'private.pem';pub=tmp_path/'public.pem'
     priv.write_bytes(private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
     pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
-    for k,v in {'ALIPAY_APP_ID':'test-app','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub)}.items(): monkeypatch.setenv(k,v)
+    for k,v in {'ALIPAY_APP_ID':'test-app','ALIPAY_SELLER_ID':'2088000000000001','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub),'ALIPAY_GATEWAY':'https://openapi.alipay.com/gateway.do'}.items(): monkeypatch.setenv(k,v)
     order=client.post('/api/orders',json={'plan':'starter'}).json();assert order['url'].startswith('https://openapi.alipay.com/')
-    params={'app_id':'test-app','out_trade_no':order['id'],'total_amount':'9.90','trade_status':'TRADE_SUCCESS','trade_no':'trade-unique-1','sign_type':'RSA2'}
+    params={'app_id':'test-app','out_trade_no':order['id'],'total_amount':'9.90','trade_status':'TRADE_SUCCESS','trade_no':'trade-unique-1','seller_id':'2088000000000001','sign_type':'RSA2'}
     def sign(p):return base64.b64encode(private.sign(canonical(p,True).encode(),padding.PKCS1v15(),hashes.SHA256())).decode()
     wrong={**params,'total_amount':'0.01'};wrong['sign']=sign(wrong)
     assert client.post('/api/payments/alipay/notify',data=wrong).text=='failure'
+    refund={**params,'out_biz_no':'refund-1','refund_fee':'9.90'};refund['sign']=sign(refund)
+    assert client.post('/api/payments/alipay/notify',data=refund).text=='failure'
+    assert client.get('/api/me').json()['balance']['minutes']==0
     params['sign']=sign(params)
     assert client.post('/api/payments/alipay/notify',data=params).text=='success'
     assert client.post('/api/payments/alipay/notify',data=params).text=='success'
@@ -122,3 +126,205 @@ def test_summary_extracts_only_sourced_actions(client,monkeypatch):
     tasks=client.get(f'/api/meetings/{mid}').json()['tasks']
     assert len(tasks)==1 and tasks[0]['title']=='整理方案' and tasks[0]['source']==sid[:8]
     assert client.get('/api/me').json()['balance']['requests']==9
+
+def test_query_response_checks_exact_signed_bytes_and_encoding(monkeypatch,tmp_path):
+    from app.pay import verify_query_response
+    private=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+    pub=tmp_path/'pub.pem'
+    pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
+    monkeypatch.setenv('ALIPAY_PUBLIC_KEY_PATH',str(pub))
+    body='{"code":"40004","sub_code":"ACQ.TRADE_NOT_EXIST","msg":"交易不存在"}'
+    sign=base64.b64encode(private.sign(body.encode('gbk'),padding.PKCS1v15(),hashes.SHA256())).decode()
+    encoded=('{"alipay_trade_query_response":'+body+',"sign":"'+sign+'"}').encode('gbk')
+    assert verify_query_response(encoded,'gbk')['sub_code']=='ACQ.TRADE_NOT_EXIST'
+    with pytest.raises(Exception): verify_query_response(encoded.replace('40004'.encode(),'10000'.encode()),'gbk')
+    repeated=('{"alipay_trade_query_response":'+body+',"sign":"'+sign+'","sign":"'+sign+'"}').encode('gbk')
+    with pytest.raises(Exception): verify_query_response(repeated,'gbk')
+
+
+def test_refresh_confirms_only_matching_verified_order_and_is_idempotent(client,monkeypatch,tmp_path):
+    from app import main as module
+    import uuid
+    user=register(client,'reconcile@example.test')
+    private=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+    priv=tmp_path/'private.pem';pub=tmp_path/'public.pem'
+    priv.write_bytes(private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
+    pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
+    for k,v in {'ALIPAY_APP_ID':'test-reconcile','ALIPAY_SELLER_ID':'2088000000000002','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub),'ALIPAY_GATEWAY':'https://openapi.alipay.com/gateway.do'}.items():monkeypatch.setenv(k,v)
+    result=client.post('/api/orders',json={'plan':'starter'});assert result.status_code==200,result.text
+    oid=result.json()['id']; trade='query-'+uuid.uuid4().hex
+    bad={'code':'10000','out_trade_no':oid,'trade_status':'TRADE_SUCCESS','trade_no':trade,'total_amount':'0.01'}
+    async def fake_query(order_id):return bad
+    monkeypatch.setattr(module,'query_transaction',fake_query)
+    assert client.post(f'/api/orders/{oid}/refresh').status_code==409
+    assert client.get('/api/me').json()['balance']['minutes']==0
+    bad['total_amount']='9.90';bad['seller_id']='2088000000000999'
+    assert client.post(f'/api/orders/{oid}/refresh').status_code==409
+    del bad['seller_id']
+    assert client.post(f'/api/orders/{oid}/refresh').json()['status']=='paid'
+    assert client.post(f'/api/orders/{oid}/refresh').json()['status']=='paid'
+    assert client.get('/api/me').json()['balance']=={'minutes':60,'requests':50}
+    with db() as c:assert c.execute('SELECT COUNT(*) n FROM entitlements WHERE order_id=?',(oid,)).fetchone()['n']==1
+
+
+def test_payment_prevents_cross_environment_and_rejects_wrong_seller(client,monkeypatch,tmp_path):
+    register(client,'environment@example.test')
+    private=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+    priv=tmp_path/'private.pem';pub=tmp_path/'public.pem'
+    priv.write_bytes(private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
+    pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
+    for k,v in {'ALIPAY_APP_ID':'env-test','ALIPAY_SELLER_ID':'2088000000000003','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub),'ALIPAY_GATEWAY':'https://openapi.alipay.com/gateway.do'}.items():monkeypatch.setenv(k,v)
+    oid=client.post('/api/orders',json={'plan':'starter'}).json()['id']
+    params={'app_id':'env-test','out_trade_no':oid,'total_amount':'9.90','trade_status':'TRADE_SUCCESS','trade_no':'seller-check','seller_id':'2088000000000004','sign_type':'RSA2'}
+    params['sign']=base64.b64encode(private.sign(canonical(params,True).encode(),padding.PKCS1v15(),hashes.SHA256())).decode()
+    assert client.post('/api/payments/alipay/notify',data=params).text=='failure'
+    assert client.get('/api/me').json()['balance']['minutes']==0
+    monkeypatch.setenv('ALIPAY_APP_ID','another-app')
+    assert client.post(f'/api/orders/{oid}/pay').status_code==409
+    assert client.post(f'/api/orders/{oid}/refresh').status_code==409
+
+
+def test_closed_notification_never_grants_credit(client,monkeypatch,tmp_path):
+    register(client,'closed@example.test')
+    private=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+    priv=tmp_path/'private.pem';pub=tmp_path/'public.pem'
+    priv.write_bytes(private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
+    pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
+    for k,v in {'ALIPAY_APP_ID':'test-closed','ALIPAY_SELLER_ID':'2088000000000005','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub),'ALIPAY_GATEWAY':'https://openapi.alipay.com/gateway.do'}.items():monkeypatch.setenv(k,v)
+    oid=client.post('/api/orders',json={'plan':'starter'}).json()['id']
+    p={'app_id':'test-closed','out_trade_no':oid,'total_amount':'9.90','trade_status':'TRADE_CLOSED','trade_no':'closed-trade','seller_id':'2088000000000005','refund_fee':'0.00','gmt_refund':'null','out_biz_no':'null','sign_type':'RSA2'}
+    p['sign']=base64.b64encode(private.sign(canonical(p,True).encode(),padding.PKCS1v15(),hashes.SHA256())).decode()
+    assert client.post('/api/payments/alipay/notify',data=p).text=='success'
+    assert client.post('/api/payments/alipay/notify',data=p).text=='success'
+    assert client.get('/api/me').json()['balance']['minutes']==0
+    assert client.post(f'/api/orders/{oid}/pay').status_code==409
+
+
+def test_transcription_submission_timeout_reconciles_same_task(client,monkeypatch,tmp_path):
+    import httpx,time
+    userid=register(client,'ambiguous@example.test');grant(userid)
+    wid=client.get('/api/workspaces').json()[0]['id'];mid=client.post(f'/api/workspaces/{wid}/meetings',json={'title':'timeout'}).json()['id']
+    audio=tmp_path/'timeout.wav'
+    subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i','sine=frequency=440:duration=1','-y',str(audio)],check=True)
+    with audio.open('rb') as f:assert client.post(f'/api/meetings/{mid}/audio',files={'file':('test.wav',f,'audio/wav')}).status_code==200
+    seen=[]
+    async def submit(task,url):
+        seen.append(task);raise httpx.ReadTimeout('timeout')
+    async def query(task):
+        assert task==seen[0]
+        return {'utterances':[{'start_time':0,'end_time':800,'text':'恢复成功'}]}
+    async def summary(*args,**kwargs):return '# 恢复后的纪要'
+    monkeypatch.setattr(providers,'submit_asr',submit);monkeypatch.setattr(providers,'query_asr',query);monkeypatch.setattr(providers,'chat',summary)
+    result=client.post(f'/api/meetings/{mid}/transcribe')
+    assert result.status_code==200 and '核查' in result.json()['message']
+    for _ in range(30):
+        meeting=client.get(f'/api/meetings/{mid}').json()
+        if meeting['status'] in ('已转写','已完成'):break
+        time.sleep(.05)
+    assert meeting['segments'][0]['text']=='恢复成功'
+    assert client.get('/api/me').json()['balance']['minutes']==9
+    assert len(seen)==1
+
+
+def test_end_to_end_reconcile_verifies_signed_alipay_response(client,monkeypatch,tmp_path):
+    import json,httpx
+    from urllib.parse import parse_qs
+    from app import pay
+    register(client,'gateway@example.test')
+    private=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+    priv=tmp_path/'private.pem';pub=tmp_path/'public.pem'
+    priv.write_bytes(private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
+    pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
+    for k,v in {'ALIPAY_APP_ID':'mock-gateway','ALIPAY_SELLER_ID':'2088000000000006','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub),'ALIPAY_GATEWAY':'https://openapi.alipay.com/gateway.do'}.items():monkeypatch.setenv(k,v)
+    oid=client.post('/api/orders',json={'plan':'starter'}).json()['id']
+    def gateway(request):
+        params={k:v[0] for k,v in parse_qs(request.content.decode()).items()}
+        private.public_key().verify(base64.b64decode(params['sign']),canonical(params).encode(),padding.PKCS1v15(),hashes.SHA256())
+        assert params['method']=='alipay.trade.query' and json.loads(params['biz_content'])['out_trade_no']==oid
+        node=json.dumps({'code':'10000','msg':'成功','out_trade_no':oid,'trade_no':'mock-gateway-trade','trade_status':'TRADE_SUCCESS','total_amount':'9.90'},ensure_ascii=False,separators=(',',':'))
+        signature=base64.b64encode(private.sign(node.encode('gbk'),padding.PKCS1v15(),hashes.SHA256())).decode()
+        return httpx.Response(200,content=('{"alipay_trade_query_response":'+node+',"sign":"'+signature+'"}').encode('gbk'),headers={'Content-Type':'text/html;charset=GBK'})
+    original=httpx.AsyncClient
+    monkeypatch.setattr(pay.httpx,'AsyncClient',lambda **kw:original(transport=httpx.MockTransport(gateway),**kw))
+    result=client.post(f'/api/orders/{oid}/refresh')
+    assert result.status_code==200 and result.json()['status']=='paid'
+    assert client.get('/api/me').json()['balance']['minutes']==60
+
+
+def test_live_checkout_requires_seller_and_public_https(monkeypatch,tmp_path):
+    from app.pay import enabled
+    private=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+    priv=tmp_path/'private.pem';pub=tmp_path/'public.pem'
+    priv.write_bytes(private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
+    pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
+    for k,v in {'ALIPAY_APP_ID':'test-config','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub),'ALIPAY_GATEWAY':'https://openapi.alipay.com/gateway.do','PUBLIC_BASE_URL':'https://example.test'}.items():monkeypatch.setenv(k,v)
+    monkeypatch.delenv('ALIPAY_SELLER_ID',raising=False)
+    assert not enabled()
+    monkeypatch.setenv('ALIPAY_SELLER_ID','2088000000000007')
+    assert enabled()
+    monkeypatch.setenv('PUBLIC_BASE_URL','http://127.0.0.1:8000')
+    assert not enabled()
+
+
+@pytest.mark.parametrize('summary_fails',[False,True])
+def test_transcription_automatically_summarizes_or_refunds_ai_credit(client,monkeypatch,tmp_path,summary_fails):
+    import time,uuid
+    userid=register(client,'autosummary-'+uuid.uuid4().hex[:8]+'@example.test');grant(userid,minutes=3,requests=2)
+    wid=client.get('/api/workspaces').json()[0]['id'];mid=client.post(f'/api/workspaces/{wid}/meetings',json={'title':'自动纪要'}).json()['id']
+    audio=tmp_path/'audio.wav'
+    subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i','sine=frequency=440:duration=1','-y',str(audio)],check=True)
+    with audio.open('rb') as f:assert client.post(f'/api/meetings/{mid}/audio',files={'file':('audio.wav',f,'audio/wav')}).status_code==200
+    async def submit(*args):pass
+    async def query(*args):return {'utterances':[{'start_time':0,'end_time':900,'text':'会议确定下一步'}]}
+    async def chat(*args,**kwargs):
+        if summary_fails:raise RuntimeError('temporarily unavailable')
+        return '# 自动纪要\n已确定下一步'
+    monkeypatch.setattr(providers,'submit_asr',submit);monkeypatch.setattr(providers,'query_asr',query);monkeypatch.setattr(providers,'chat',chat)
+    assert client.post(f'/api/meetings/{mid}/transcribe').status_code==200
+    for _ in range(50):
+        meeting=client.get(f'/api/meetings/{mid}').json()
+        if meeting['summary_state'] in ('done','failed'):break
+        time.sleep(.05)
+    assert meeting['summary_state']==('failed' if summary_fails else 'done')
+    assert meeting['segments'][0]['text']=='会议确定下一步'
+    assert bool(meeting['summary']) is (not summary_fails)
+    assert client.get('/api/me').json()['balance']=={'minutes':2,'requests':2 if summary_fails else 1}
+
+
+def test_long_transcript_summary_processes_all_segments_and_charges_per_call(client,monkeypatch):
+    import uuid
+    userid=register(client,'long-'+uuid.uuid4().hex[:8]+'@example.test');grant(userid,minutes=3,requests=15)
+    wid=client.get('/api/workspaces').json()[0]['id'];mid=client.post(f'/api/workspaces/{wid}/meetings',json={'title':'长会议'}).json()['id']
+    ids=[uid(),uid()]
+    with db() as c:
+        for n,sid in enumerate(ids):c.execute('INSERT INTO segments VALUES(?,?,?,?,?,?,?)',(sid,mid,n*1000,(n+1)*1000,'发言人',('甲' if n==0 else '乙')*4000,('甲' if n==0 else '乙')*4000))
+    calls=[]
+    async def chat(messages,max_tokens=1500):
+        calls.append(messages)
+        if 'Markdown' in messages[0]['content']:return '# 纪要\n```json\n{"tasks":[]}\n```'
+        return '已整理并保留原始证据。'
+    monkeypatch.setattr(providers,'chat',chat)
+    before=client.get(f'/api/meetings/{mid}').json()
+    assert before['summary_units']>1
+    result=client.post(f'/api/meetings/{mid}/summary')
+    assert result.status_code==200,result.text
+    assert len(calls)==before['summary_units']
+    inputs='\n'.join(call[-1]['content'] for call in calls)
+    assert all(sid[:8] in inputs for sid in ids)
+    assert client.get('/api/me').json()['balance']['requests']==15-before['summary_units']
+
+
+def test_long_summary_failure_refunds_all_reserved_units(client,monkeypatch):
+    import uuid
+    userid=register(client,'longfail-'+uuid.uuid4().hex[:8]+'@example.test');grant(userid,minutes=3,requests=15)
+    wid=client.get('/api/workspaces').json()[0]['id'];mid=client.post(f'/api/workspaces/{wid}/meetings',json={'title':'长会议失败'}).json()['id']
+    with db() as c:c.execute('INSERT INTO segments VALUES(?,?,?,?,?,?,?)',(uid(),mid,0,1000,'发言人','甲'*8000,'甲'*8000))
+    calls=[]
+    async def fail(messages,max_tokens=1500):
+        calls.append(1)
+        if len(calls)==2:raise RuntimeError('provider failed')
+        return '阶段纪要'
+    monkeypatch.setattr(providers,'chat',fail)
+    assert client.get(f'/api/meetings/{mid}').json()['summary_units']>1
+    assert client.post(f'/api/meetings/{mid}/summary').status_code==502
+    assert client.get('/api/me').json()['balance']['requests']==15
