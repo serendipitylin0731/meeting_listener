@@ -13,6 +13,85 @@ const state = {
   recorded: [],
   stream: null,
 };
+const appearance = { theme: "system", collapsed: false };
+try {
+  appearance.theme = ["light", "dark", "system"].includes(
+    localStorage.getItem("ef_theme"),
+  )
+    ? localStorage.getItem("ef_theme")
+    : "system";
+  appearance.collapsed =
+    localStorage.getItem("ef_sidebar_collapsed") === "true";
+} catch {}
+const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const resolved =
+    appearance.theme === "system"
+      ? systemTheme.matches
+        ? "dark"
+        : "light"
+      : appearance.theme;
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.style.colorScheme = resolved;
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute("content", resolved === "dark" ? "#101b1b" : "#f5f7f8");
+}
+function setTheme(mode) {
+  if (!["system", "light", "dark"].includes(mode)) return;
+  appearance.theme = mode;
+  try {
+    localStorage.setItem("ef_theme", mode);
+  } catch {}
+  applyTheme();
+  document.querySelectorAll(".theme-select").forEach((s) => (s.value = mode));
+}
+if (systemTheme.addEventListener)
+  systemTheme.addEventListener("change", () => {
+    if (appearance.theme === "system") applyTheme();
+  });
+applyTheme();
+function themeControl() {
+  return `<label class="theme-picker" title="外观模式">${icon("moon", 17)}<select class="theme-select" aria-label="外观模式" onchange="setTheme(this.value)">${[
+    ["system", "跟随系统"],
+    ["light", "浅色模式"],
+    ["dark", "深色模式"],
+  ]
+    .map(
+      ([v, t]) =>
+        `<option value="${v}" ${appearance.theme === v ? "selected" : ""}>${t}</option>`,
+    )
+    .join("")}</select></label>`;
+}
+function toggleSidebar() {
+  appearance.collapsed = !appearance.collapsed;
+  try {
+    localStorage.setItem("ef_sidebar_collapsed", String(appearance.collapsed));
+  } catch {}
+  document
+    .querySelector(".shell")
+    ?.classList.toggle("sidebar-collapsed", appearance.collapsed);
+  const btn = $("#sidebarToggle");
+  if (btn) {
+    btn.setAttribute("aria-expanded", String(!appearance.collapsed));
+    btn.setAttribute(
+      "aria-label",
+      appearance.collapsed ? "展开侧栏" : "收起侧栏",
+    );
+    btn.title = appearance.collapsed ? "展开侧栏" : "收起侧栏";
+  }
+}
+function workspaceMenu() {
+  modal(
+    "切换工作区",
+    `<div class="field"><label for="compactWorkspace">工作区</label><select id="compactWorkspace" name="workspace">${state.workspaces.map((w) => `<option value="${w.id}" ${w.id === state.wid ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select></div><div class="controls"><button type="button" class="btn light small" onclick="newWorkspace()">新建工作区</button><button type="button" class="btn light small" onclick="manageWorkspace()">管理工作区</button></div>`,
+    async (f) => {
+      await changeWorkspace(f.get("workspace"));
+    },
+    "切换",
+  );
+}
+
 const esc = (x) =>
   String(x ?? "").replace(
     /[&<>"']/g,
@@ -84,7 +163,7 @@ function field(label, name, placeholder = "", type = "text", value = "") {
   return `<div class="field"><label for="field-${name}">${label}</label><input id="field-${name}" name="${name}" type="${type}" placeholder="${placeholder}" value="${esc(value)}" required></div>`;
 }
 function showAuth() {
-  app.innerHTML = `<div class="auth-page"><div class="auth-art"><div class="brand"><span class="mark">✳</span> EvidenceFlow</div><div class="auth-hero"><div class="eyebrow" style="color:#a4c9af">YOUR MEETINGS, MOVING FORWARD</div><h1>让每一次讨论<br>都有迹可循。</h1><p>从会议录音到项目行动。<br>记录事实，连接上下文，让想法真正落地。</p></div><small>© EvidenceFlow · AI 会议与项目执行工作台</small></div><div class="auth-form"><div class="auth-box"><span class="eyebrow">WELCOME TO EVIDENCEFLOW</span><h2>${state.auth === "login" ? "欢迎回来" : "创建你的账号"}</h2><p>${state.auth === "login" ? "登录，继续你的工作。" : "开始沉淀你的每一次会议。"}</p><form id="authForm">${state.auth === "register" ? field("昵称", "name", "怎么称呼你") : ""}${field("邮箱", "email", "you@example.com", "email")}${field("密码", "password", "至少 8 位", "password")}<button class="btn full">${state.auth === "login" ? "登录" : "注册账号"}</button></form><p style="margin-top:20px;text-align:center">${state.auth === "login" ? "还没有账号？" : "已有账号？"} <button class="link" onclick="switchAuth()">${state.auth === "login" ? "创建账号" : "登录"}</button></p></div></div></div>`;
+  app.innerHTML = `<div class="auth-page"><div class="auth-art"><div class="brand"><span class="mark">✳</span> EvidenceFlow</div><div class="auth-hero"><div class="eyebrow" style="color:#a4c9af">YOUR MEETINGS, MOVING FORWARD</div><h1>让每一次讨论<br>都有迹可循。</h1><p>从会议录音到项目行动。<br>记录事实，连接上下文，让想法真正落地。</p></div><small>© EvidenceFlow · AI 会议与项目执行工作台</small></div><div class="auth-form"><div class="auth-appearance">${themeControl()}</div><div class="auth-box"><span class="eyebrow">WELCOME TO EVIDENCEFLOW</span><h2>${state.auth === "login" ? "欢迎回来" : "创建你的账号"}</h2><p>${state.auth === "login" ? "登录，继续你的工作。" : "开始沉淀你的每一次会议。"}</p><form id="authForm">${state.auth === "register" ? field("昵称", "name", "怎么称呼你") : ""}${field("邮箱", "email", "you@example.com", "email")}${field("密码", "password", "至少 8 位", "password")}<button class="btn full">${state.auth === "login" ? "登录" : "注册账号"}</button></form><p style="margin-top:20px;text-align:center">${state.auth === "login" ? "还没有账号？" : "已有账号？"} <button class="link" onclick="switchAuth()">${state.auth === "login" ? "创建账号" : "登录"}</button></p></div></div></div>`;
   $("#authForm").onsubmit = async (e) => {
     e.preventDefault();
     let d = Object.fromEntries(new FormData(e.target));
@@ -139,6 +218,11 @@ function icon(name, size = 22) {
     check: '<path d="m5 12 4 4L19 6"/>',
     chevron: '<path d="m9 5 7 7-7 7"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    moon: '<path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13z"/>',
+    panel:
+      '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+    workspace:
+      '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
     headphones:
       '<path d="M3 14v-3a9 9 0 0 1 18 0v3"/><rect x="3" y="12" width="4" height="9" rx="2"/><rect x="17" y="12" width="4" height="9" rx="2"/>',
   };
@@ -152,18 +236,18 @@ function shell() {
     : state.page === "checkout"
       ? "billing"
       : state.page;
-  app.innerHTML = `<div class="shell"><aside class="sidebar"><button class="brand brand-button" onclick="go('home')"><span class="mark">${icon("spark", 20)}</span><span>EvidenceFlow<small>让讨论有迹可循</small></span></button><div class="nav-label">我的会议空间</div><nav class="nav">${[
+  app.innerHTML = `<div class="shell ${appearance.collapsed ? "sidebar-collapsed" : ""}"><aside class="sidebar"><div class="sidebar-heading"><button class="brand brand-button" onclick="go('home')"><span class="mark">${icon("spark", 20)}</span><span class="brand-text">EvidenceFlow<small>让讨论有迹可循</small></span></button><button id="sidebarToggle" class="collapse-toggle" aria-controls="primaryNav" aria-expanded="${!appearance.collapsed}" aria-label="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" title="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" onclick="toggleSidebar()">${icon("panel", 18)}</button></div><div class="nav-label">我的会议空间</div><nav class="nav" id="primaryNav" aria-label="主导航">${[
     ["home", "home", "开始会议"],
     ["meetings", "history", "会议历史"],
     ["billing", "wallet", "套餐与额度"],
   ]
     .map(
       ([p, i, n]) =>
-        `<button class="${selected === p ? "active" : ""}" ${selected === p ? 'aria-current="page"' : ""} onclick="go('${p}')">${icon(i, 20)}<span>${n}</span></button>`,
+        `<button class="${selected === p ? "active" : ""}" ${selected === p ? 'aria-current="page"' : ""} aria-label="${n}" title="${n}" onclick="go('${p}')">${icon(i, 20)}<span>${n}</span></button>`,
     )
     .join(
       "",
-    )}</nav><div class="sidebar-note">${icon("headphones", 26)}<strong>专注讨论，记录交给我们。</strong><p>从录音、原文到纪要和行动，<br>都保存在对应的会议中。</p></div><div class="sidebar-footer"><label class="nav-label" for="workspaceSelect">当前工作区</label><select id="workspaceSelect" class="ws" onchange="changeWorkspace(this.value)">${state.workspaces.map((w) => `<option value="${w.id}" ${w.id === state.wid ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select><div class="controls workspace-actions"><button class="link" onclick="newWorkspace()">新建工作区</button><button class="link" onclick="manageWorkspace()">管理</button></div></div></aside><main class="main"><header class="topbar"><div class="crumb">${esc(workspace)}<span>/</span><b>${{ home: "开始会议", meetings: "会议历史", meeting: "会议详情", billing: "套餐与额度", checkout: "确认购买", agent: "跨会议问答", tasks: "全部行动任务" }[state.page] || ""}</b></div><button class="user account-button" onclick="accountMenu()"><span class="avatar">${esc(state.user.name[0] || "U")}</span><span>${esc(state.user.name)}</span></button></header><div class="content" id="content"></div></main></div>`;
+    )}</nav><div class="sidebar-note">${icon("headphones", 26)}<strong>专注讨论，记录交给我们。</strong><p>从录音、原文到纪要和行动，<br>都保存在对应的会议中。</p></div><div class="sidebar-footer"><button class="compact-workspace" aria-label="切换工作区" title="切换工作区" onclick="workspaceMenu()">${icon("workspace", 20)}</button><label class="nav-label" for="workspaceSelect">当前工作区</label><select id="workspaceSelect" class="ws" onchange="changeWorkspace(this.value)">${state.workspaces.map((w) => `<option value="${w.id}" ${w.id === state.wid ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select><div class="controls workspace-actions"><button class="link" onclick="newWorkspace()">新建工作区</button><button class="link" onclick="manageWorkspace()">管理</button></div></div></aside><main class="main"><header class="topbar"><div class="crumb">${esc(workspace)}<span>/</span><b>${{ home: "开始会议", meetings: "会议历史", meeting: "会议详情", billing: "套餐与额度", checkout: "确认购买", agent: "跨会议问答", tasks: "全部行动任务" }[state.page] || ""}</b></div><div class="header-actions">${themeControl()}<button class="user account-button" onclick="accountMenu()"><span class="avatar">${esc(state.user.name[0] || "U")}</span><span>${esc(state.user.name)}</span></button></div></header><div class="content" id="content"></div></main></div>`;
 }
 function accountMenu() {
   modal(
