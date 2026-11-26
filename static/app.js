@@ -35,10 +35,7 @@ function applyTheme() {
   document.documentElement.style.colorScheme = resolved;
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute(
-      "content",
-      resolved === "dark" ? "#101620bb11bb" : "#f5f7fb77ff88",
-    );
+    ?.setAttribute("content", resolved === "dark" ? "#101620" : "#f5f7fb");
 }
 function setTheme(mode) {
   if (!["system", "light", "dark"].includes(mode)) return;
@@ -166,7 +163,7 @@ function field(label, name, placeholder = "", type = "text", value = "") {
   return `<div class="field"><label for="field-${name}">${label}</label><input id="field-${name}" name="${name}" type="${type}" placeholder="${placeholder}" value="${esc(value)}" required></div>`;
 }
 function showAuth() {
-  app.innerHTML = `<div class="auth-page"><div class="auth-art"><div class="brand"><span class="mark">✳</span> EvidenceFlow</div><div class="auth-hero"><div class="eyebrow" style="color:#a4b3c999aaff">YOUR MEETINGS, MOVING FORWARD</div><h1>让每一次讨论<br>都有迹可循。</h1><p>从会议录音到项目行动。<br>记录事实，连接上下文，让想法真正落地。</p></div><small>© EvidenceFlow · AI 会议与项目执行工作台</small></div><div class="auth-form"><div class="auth-appearance">${themeControl()}</div><div class="auth-box"><span class="eyebrow">WELCOME TO EVIDENCEFLOW</span><h2>${state.auth === "login" ? "欢迎回来" : "创建你的账号"}</h2><p>${state.auth === "login" ? "登录，继续你的工作。" : "开始沉淀你的每一次会议。"}</p><form id="authForm">${state.auth === "register" ? field("昵称", "name", "怎么称呼你") : ""}${field("邮箱", "email", "you@example.com", "email")}${field("密码", "password", "至少 8 位", "password")}<button class="btn full">${state.auth === "login" ? "登录" : "注册账号"}</button></form><p style="margin-top:20px;text-align:center">${state.auth === "login" ? "还没有账号？" : "已有账号？"} <button class="link" onclick="switchAuth()">${state.auth === "login" ? "创建账号" : "登录"}</button></p></div></div></div>`;
+  app.innerHTML = `<div class="auth-page"><div class="auth-art"><div class="brand"><span class="mark"><img src="/static/logo.svg" width="27" height="27" alt=""></span> EvidenceFlow</div><div class="auth-hero"><div class="eyebrow" style="color:#a4b3c9">YOUR MEETINGS, MOVING FORWARD</div><h1>让每一次讨论<br>都有迹可循。</h1><p>从会议录音到项目行动。<br>记录事实，连接上下文，让想法真正落地。</p></div><small>© EvidenceFlow · AI 会议与项目执行工作台</small></div><div class="auth-form"><div class="auth-appearance">${themeControl()}</div><div class="auth-box"><span class="eyebrow">WELCOME TO EVIDENCEFLOW</span><h2>${state.auth === "login" ? "欢迎回来" : "创建你的账号"}</h2><p>${state.auth === "login" ? "登录，继续你的工作。" : "开始沉淀你的每一次会议。"}</p><form id="authForm">${state.auth === "register" ? field("昵称", "name", "怎么称呼你") : ""}${field("邮箱", "email", "you@example.com", "email")}${field("密码", "password", "至少 8 位", "password")}<button class="btn full">${state.auth === "login" ? "登录" : "注册账号"}</button></form><p style="margin-top:20px;text-align:center">${state.auth === "login" ? "还没有账号？" : "已有账号？"} <button class="link" onclick="switchAuth()">${state.auth === "login" ? "创建账号" : "登录"}</button></p></div></div></div>`;
   $("#authForm").onsubmit = async (e) => {
     e.preventDefault();
     let d = Object.fromEntries(new FormData(e.target));
@@ -239,7 +236,7 @@ function shell() {
     : state.page === "checkout"
       ? "billing"
       : state.page;
-  app.innerHTML = `<div class="shell ${appearance.collapsed ? "sidebar-collapsed" : ""}"><aside class="sidebar"><div class="sidebar-heading"><button class="brand brand-button" onclick="go('home')"><span class="mark">${icon("spark", 20)}</span><span class="brand-text">EvidenceFlow<small>让讨论有迹可循</small></span></button><button id="sidebarToggle" class="collapse-toggle" aria-controls="primaryNav" aria-expanded="${!appearance.collapsed}" aria-label="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" title="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" onclick="toggleSidebar()">${icon("panel", 18)}</button></div><div class="nav-label">我的会议空间</div><nav class="nav" id="primaryNav" aria-label="主导航">${[
+  app.innerHTML = `<div class="shell ${appearance.collapsed ? "sidebar-collapsed" : ""}"><aside class="sidebar"><div class="sidebar-heading"><button class="brand brand-button" onclick="go('home')"><span class="mark"><img src="/static/logo.svg" width="27" height="27" alt=""></span><span class="brand-text">EvidenceFlow<small>让讨论有迹可循</small></span></button><button id="sidebarToggle" class="collapse-toggle" aria-controls="primaryNav" aria-expanded="${!appearance.collapsed}" aria-label="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" title="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" onclick="toggleSidebar()">${icon("panel", 18)}</button></div><div class="nav-label">我的会议空间</div><nav class="nav" id="primaryNav" aria-label="主导航">${[
     ["home", "home", "开始会议"],
     ["meetings", "history", "会议历史"],
     ["billing", "wallet", "套餐与额度"],
@@ -1002,7 +999,7 @@ async function applyProposal(id) {
   }
 }
 function taskRow(t) {
-  return `<div class="row"><input type="checkbox" style="width:auto" ${t.done ? "checked" : ""} onchange="toggleTask('${t.id}',this.checked)"><div class="row-main"><div class="row-title" style="${t.done ? "text-decoration:line-through;color:#a5abb444aa99" : ""}">${esc(t.title)}</div><div class="row-sub">${esc(t.meeting_title || t.owner || "会议行动项")}</div></div></div>`;
+  return `<div class="row"><input type="checkbox" style="width:auto" ${t.done ? "checked" : ""} onchange="toggleTask('${t.id}',this.checked)"><div class="row-main"><div class="row-title" style="${t.done ? "text-decoration:line-through;color:#a5abb4" : ""}">${esc(t.title)}</div><div class="row-sub">${esc(t.meeting_title || t.owner || "会议行动项")}</div></div></div>`;
 }
 async function tasks() {
   const ts = await api(`/api/workspaces/${state.wid}/tasks`);
