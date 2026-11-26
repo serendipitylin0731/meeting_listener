@@ -12,11 +12,11 @@ tmux new-session -d -s meeting 'cd /root/meeting_listener && exec env ENABLE_TES
 curl -fsS http://127.0.0.1:3820/api/health
 ```
 
-每次更新前备份 SQLite 数据库及源码，保留 `.env`、`keys/`、`data/`、`.venv/`；仅同步源代码。新版本会自动增加额度类型、永久标记和订阅起止字段，迁移应先在数据库备份上验证。旧按量包的余量升级为永久有效，已购订阅按原快照履约。
+每次更新前备份 SQLite 数据库及源码，保留 `.env`、`keys/`、`data/`、`.venv/`；仅同步源代码。新版本启动时自动增加录音、标签和 token 额度字段，应先在 SQLite 备份上验证迁移。旧会议音频和转写迁入一条同 ID 的录音，原文标识、纪要、文件均保留；重复启动不会重复迁移。旧 AI 次数按每次 34,200 token 折算，历史使用、扣费来源和退款同步转换一次。旧订单价格与权益快照不变，旧按量包余量继续永久有效，已购订阅按原约定履约。更新时不要覆盖生产数据库。
 
 以下是另行使用 `/opt/evidenceflow` 和 systemd 的完整安装参考，不要在当前 tmux 部署旁再启动第二个实例。
 
-本说明适用于单台 Alibaba Cloud Linux 3 服务器，使用 Python 3.11、SQLite 和一个应用进程。域名示例为 `www.serendipity-lin.cn`，安装路径为 `/opt/evidenceflow`。服务器需要能访问模型服务和支付宝；中国大陆网站的备案、支付宝产品签约以主管部门和支付宝实际要求为准。这里是操作说明，不代表项目已经部署或完成真实收款验证。
+本说明适用于单台 Alibaba Cloud Linux 3 服务器，使用 Python 3.11、SQLite 和一个应用进程。域名示例为 `www.serendipity-lin.cn`，安装路径为 `/opt/evidenceflow`。服务器需要能访问模型服务和支付宝；中国大陆网站的备案、支付宝产品签约以主管部门和支付宝实际要求为准。以下是新服务器安装参考；当前服务器已完成部署和真实 0.99 元收款验证。
 
 现有域名承载 3820 项目，切换前请备份其数据、反向代理配置和证书。之前检查时 80/443 已被占用，而 nginx 系统服务未运行，因此先确认实际接收流量的服务和它的配置，不能假定重启 nginx 就能替换现有站点。应用的 8000 端口仅监听本机，不要对公网开放。
 
@@ -63,7 +63,7 @@ sudo journalctl -u evidenceflow -f
 服务仅支持一个 worker 和一台应用服务器；扩容前需要改造数据库、后台任务队列和文件存储。创建账号后，如需人工发放测试额度，在 `/opt/evidenceflow` 下执行：
 
 ```bash
-sudo -u evidenceflow /opt/evidenceflow/.venv/bin/python -m scripts.grant_test_credits you@example.com --minutes 30 --requests 20
+sudo -u evidenceflow /opt/evidenceflow/.venv/bin/python -m scripts.grant_test_credits you@example.com --minutes 30 --tokens 160000
 ```
 
 ## 4. 接入现有 HTTPS 反向代理
