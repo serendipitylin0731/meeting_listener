@@ -2464,3 +2464,265 @@ summary:focus-visible {
   background: #21334f;
   border-color: #334d75;
 }
+.sidebar-bottom {
+  margin-top: auto;
+  margin-bottom: 7px;
+  padding-top: 32px;
+}
+.sidebar-bottom p {
+  font-size: 12px;
+  line-height: 1.9;
+  margin-bottom: 0;
+}
+.sidebar-collapsed .sidebar-bottom {
+  display: none;
+}
+.home-heading .eyebrow {
+  display: none;
+}
+.home-heading h1 {
+  font-size: 32px;
+}
+.start-card {
+  min-height: 285px;
+}
+.start-card .start-icon {
+  margin-bottom: 22px;
+}
+.meeting-item-wrap {
+  border-bottom: 1px solid var(--line);
+}
+.meeting-item-wrap:last-child {
+  border-bottom: 0;
+}
+.meeting-item-wrap .meeting-item {
+  border: 0;
+}
+.meeting-row-tags {
+  padding: 0 0 16px 59px;
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.tag-chip {
+  background: #edf3fd;
+  color: #6487bd;
+  border: 1px solid #dae5f6;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.recording-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+.recording-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.recording-filter select {
+  max-width: 175px;
+}
+.recording-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 18px;
+  margin-top: 14px;
+}
+.recording-card-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.recording-card-head strong {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.recording-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.recording-buttons {
+  margin-top: 16px;
+  gap: 7px;
+}
+.live-text-details {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 15px;
+}
+.live-text-details p {
+  white-space: pre-wrap;
+  line-height: 1.9;
+}
+.recording-filter > .small-copy {
+  font-size: 11px;
+}
+.meeting-tabs {
+  gap: 17px;
+}
+.balance-card-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+}
+.ai-meter-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 9px;
+}
+.ai-meter {
+  height: 6px;
+  overflow: hidden;
+  background: #e9eef6;
+  border-radius: 9px;
+}
+.ai-meter i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #8cafe7;
+}
+.billing-type-switch {
+  display: flex;
+  position: relative;
+  isolation: isolate;
+  max-width: 350px;
+  background: #eaf0f9;
+  border: 1px solid #dde6f5;
+  border-radius: 99px;
+  padding: 4px;
+  margin: 28px 0;
+}
+.billing-type-switch .switch-thumb {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  bottom: 4px;
+  width: calc(50% - 4px);
+  background: #fff;
+  border-radius: 99px;
+  z-index: -1;
+  box-shadow: 0 2px 7px #38598212;
+  transition: transform 0.18s;
+}
+.billing-type-switch.show-packages .switch-thumb {
+  transform: translateX(100%);
+}
+.billing-type-switch button {
+  background: none;
+  border: 0;
+  border-radius: 99px;
+  flex: 1;
+  font-size: 14px;
+  padding: 11px 18px;
+  color: #7e93b1;
+}
+.billing-type-switch button[aria-selected="true"] {
+  color: #3662a5;
+  font-weight: 600;
+}
+.meeting-tabs button {
+  white-space: nowrap;
+}
+.meeting-tabs {
+  overflow-x: auto;
+  flex-wrap: nowrap;
+}
+.plan-benefits li {
+  align-items: flex-start;
+  line-height: 1.8;
+}
+.sidebar-bottom svg {
+  color: #839dbf;
+}
+[data-theme="dark"] .tag-chip {
+  background: #273b5c;
+  border-color: #3b5681;
+  color: #adc4e5;
+}
+[data-theme="dark"] .ai-meter {
+  background: #2e405b;
+}
+[data-theme="dark"] .ai-meter i {
+  background: #8eafe1;
+}
+[data-theme="dark"] .billing-type-switch {
+  background: #18253a;
+  border-color: #344c6e;
+}
+[data-theme="dark"] .billing-type-switch .switch-thumb {
+  background: #344f78;
+}
+[data-theme="dark"] .billing-type-switch button {
+  color: #9cb1d0;
+}
+[data-theme="dark"] .billing-type-switch button[aria-selected="true"] {
+  color: #e1ecfc;
+}
+@media (max-width: 900px) {
+  .sidebar-bottom {
+    display: none;
+  }
+  .sidebar-heading {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .sidebar .nav {
+    margin-top: 14px;
+  }
+  .sidebar-collapsed .sidebar-heading {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+@media (max-width: 650px) {
+  .meeting-tabs {
+    gap: 17px;
+  }
+  .meeting-tabs button {
+    font-size: 12px;
+  }
+  .recording-card-head {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .recording-filter > .small-copy {
+    display: none;
+  }
+  .balance-numbers {
+    margin-top: 15px;
+  }
+  .billing-type-switch {
+    max-width: none;
+  }
+  .meeting-row-tags {
+    padding-left: 0;
+  }
+  .plan-benefits li {
+    font-size: 13px;
+  }
+  .start-card {
+    min-height: 270px;
+  }
+  .recording-card {
+    padding: 15px;
+  }
+  .recording-buttons .btn.small {
+    font-size: 11px;
+    padding: 7px 9px;
+  }
+}
