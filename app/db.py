@@ -57,4 +57,18 @@ def init():
             c.execute("ALTER TABLE jobs ADD COLUMN summary_state TEXT NOT NULL DEFAULT 'none'")
         if 'summary_usage_id' not in job_fields:
             c.execute('ALTER TABLE jobs ADD COLUMN summary_usage_id TEXT')
+        entitlement_fields={r['name'] for r in c.execute('PRAGMA table_info(entitlements)')}
+        if 'kind' not in entitlement_fields:
+            c.execute("ALTER TABLE entitlements ADD COLUMN kind TEXT NOT NULL DEFAULT 'package'")
+            c.execute("UPDATE entitlements SET kind='subscription' WHERE plan IN ('month','team','year') OR id IN (SELECT entitlement_id FROM billing_cycles)")
+        if 'permanent' not in entitlement_fields:
+            c.execute('ALTER TABLE entitlements ADD COLUMN permanent INTEGER NOT NULL DEFAULT 0')
+            # Existing purchased usage packs gain permanent validity; monthly grants retain their dates.
+            c.execute("UPDATE entitlements SET permanent=1,expires='9999-12-31T23:59:59+00:00' WHERE plan IN ('starter','standard','pro','test99') AND kind='package'")
+        order_fields={r['name'] for r in c.execute('PRAGMA table_info(orders)')}
+        if 'billing_kind' not in order_fields:
+            c.execute("ALTER TABLE orders ADD COLUMN billing_kind TEXT NOT NULL DEFAULT 'package'")
+            c.execute("UPDATE orders SET billing_kind='subscription' WHERE plan IN ('month','team','year')")
+        for field in ('subscription_start','subscription_end'):
+            if field not in order_fields: c.execute(f'ALTER TABLE orders ADD COLUMN {field} TEXT')
         c.execute('CREATE UNIQUE INDEX IF NOT EXISTS orders_trade_no_unique ON orders(trade_no) WHERE trade_no IS NOT NULL')

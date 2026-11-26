@@ -1,0 +1,32 @@
+"""Versioned, server-owned prices. Historical orders always keep their snapshots."""
+import os
+
+PERPETUAL_EXPIRY='9999-12-31T23:59:59+00:00'
+LEGACY_PLANS={
+ 'starter':{'name':'轻量包','price':990,'minutes':60,'requests':50,'days':365},
+ 'standard':{'name':'标准包','price':2990,'minutes':240,'requests':200,'days':365},
+ 'pro':{'name':'专业包','price':7990,'minutes':900,'requests':600,'days':365},
+ 'month':{'name':'个人月卡','price':2990,'minutes':300,'requests':200,'days':30,'months':1},
+ 'team':{'name':'高额度月卡','price':9990,'minutes':1200,'requests':800,'days':30,'months':1},
+ 'year':{'name':'个人年卡','price':29900,'minutes':300,'requests':200,'days':365,'months':12},
+}
+TIERS={
+ 'lite':{'name':'轻享订阅','minutes':120,'requests':30,'prices':{1:1990,6:10900,12:19900}},
+ 'standard':{'name':'标准订阅','minutes':360,'requests':100,'prices':{1:4990,6:26900,12:49900}},
+ 'pro':{'name':'专业订阅','minutes':900,'requests':180,'prices':{1:9990,6:53900,12:99900}},
+}
+PLANS={}
+for tier,p in TIERS.items():
+    for months,price in p['prices'].items():
+        PLANS[f'sub_{tier}_{months}']={'name':p['name'],'kind':'subscription','tier':tier,'price':price,'minutes':p['minutes'],'requests':p['requests'],'months':months}
+PLANS.update({
+ 'pack_small':{'name':'轻量额度包','kind':'package','price':990,'minutes':60,'requests':20,'permanent':True},
+ 'pack_medium':{'name':'标准额度包','kind':'package','price':2990,'minutes':240,'requests':60,'permanent':True},
+ 'pack_large':{'name':'专业额度包','kind':'package','price':7990,'minutes':720,'requests':160,'permanent':True},
+})
+if os.getenv('ENABLE_TEST_PLAN','').strip().lower() in ('1','true','yes'):
+    PLANS={'test99':{'name':'临时支付测试包','kind':'package','price':99,'minutes':5,'requests':5,'permanent':True},**PLANS}
+
+def order_plan(order):
+    import json
+    return json.loads(order['plan_snapshot']) if 'plan_snapshot' in order.keys() and order['plan_snapshot'] else LEGACY_PLANS.get(order['plan'],PLANS.get(order['plan']))

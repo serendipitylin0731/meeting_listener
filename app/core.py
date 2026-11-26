@@ -50,20 +50,35 @@ def add_months(date,months):
     year,month=divmod(n,12); month+=1
     return date.replace(year=year,month=month,day=min(date.day,calendar.monthrange(year,month)[1]))
 
+def grant_subscription_cycle(c,order,plan,start,cycle):
+    if c.execute('SELECT 1 FROM billing_cycles WHERE order_id=? AND cycle=?',(order['id'],cycle)).fetchone(): return
+    begin=add_months(start,cycle); end=add_months(start,cycle+1); ent=uid()
+    c.execute('INSERT INTO entitlements(id,user_id,order_id,plan,minutes,requests,expires,created,kind,permanent) VALUES(?,?,?,?,?,?,?,?,?,?)',(ent,order['user_id'],order['id'] if cycle==0 else None,order['plan'],plan['minutes'],plan['requests'],end.isoformat(),begin.isoformat(),'subscription',0))
+    c.execute('INSERT INTO billing_cycles VALUES(?,?,?)',(order['id'],cycle,ent))
+
 def refresh_cycles(c,userid):
-    # Materialize only the current annual month. Expired unused months do not roll over.
-    from .pay import PLANS
+    from .catalog import order_plan
     current=datetime.now(timezone.utc)
-    orders=c.execute("SELECT * FROM orders WHERE user_id=? AND status='paid' AND plan='year'",(userid,)).fetchall()
+    orders=c.execute("SELECT * FROM orders WHERE user_id=? AND status='paid' AND (billing_kind='subscription' OR plan IN ('month','team','year'))",(userid,)).fetchall()
     for order in orders:
-        start=datetime.fromisoformat(order['paid_at'])
-        if current<start or current>=add_months(start,12): continue
+        plan=order_plan(order)
+        if not plan or not plan.get('months'): continue
+        start=datetime.fromisoformat(order['subscription_start'] or order['paid_at'])
+        end=add_months(start,plan['months'])
+        if not order['subscription_start'] or not order['subscription_end']:
+            c.execute("UPDATE orders SET billing_kind='subscription',subscription_start=?,subscription_end=? WHERE id=?",(start.isoformat(),end.isoformat(),order['id']))
+        c.execute("UPDATE entitlements SET kind='subscription' WHERE id IN (SELECT entitlement_id FROM billing_cycles WHERE order_id=?)",(order['id'],))
+        if current<start or current>=end: continue
         cycle=(current.year-start.year)*12+current.month-start.month
         if current<add_months(start,cycle): cycle-=1
-        if cycle<1 or c.execute('SELECT 1 FROM billing_cycles WHERE order_id=? AND cycle=?',(order['id'],cycle)).fetchone(): continue
-        plan=json.loads(order['plan_snapshot']) if order['plan_snapshot'] else PLANS['year']; ent=uid(); begin=add_months(start,cycle); end=add_months(start,cycle+1)
-        c.execute('INSERT INTO entitlements VALUES(?,?,?,?,?,?,?,?)',(ent,userid,None,'year',plan['minutes'],plan['requests'],end.isoformat(),begin.isoformat()))
-        c.execute('INSERT INTO billing_cycles VALUES(?,?,?)',(order['id'],cycle,ent))
+        grant_subscription_cycle(c,order,plan,start,cycle)
+
+def balance_breakdown(c,userid):
+    refresh_cycles(c,userid)
+    result={'subscription':{'minutes':0,'requests':0},'package':{'minutes':0,'requests':0}}
+    for row in c.execute('SELECT kind,COALESCE(SUM(minutes),0) m,COALESCE(SUM(requests),0) r FROM entitlements WHERE user_id=? AND expires>? GROUP BY kind',(userid,now())):
+        result[row['kind']]={'minutes':row['m'],'requests':row['r']}
+    return result
 
 def balance(c,userid):
     refresh_cycles(c,userid)
@@ -73,7 +88,7 @@ def balance(c,userid):
 def charge(c,userid,kind,amount,description):
     if kind not in ('minutes','requests') or amount<1: raise ValueError('invalid charge')
     refresh_cycles(c,userid)
-    rows=c.execute(f'SELECT id,{kind} AS available FROM entitlements WHERE user_id=? AND expires>? AND {kind}>0 ORDER BY expires,created,id',(userid,now())).fetchall()
+    rows=c.execute(f"SELECT id,{kind} AS available FROM entitlements WHERE user_id=? AND expires>? AND {kind}>0 ORDER BY CASE WHEN kind='subscription' THEN 0 ELSE 1 END,expires,created,id",(userid,now())).fetchall()
     if sum(r['available'] for r in rows)<amount: raise HTTPException(402,'可用额度不足，请先购买套餐')
     use=uid(); c.execute('INSERT INTO usage VALUES(?,?,?,?,?,?)',(use,userid,kind,amount,description,now()))
     left=amount

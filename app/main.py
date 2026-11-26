@@ -497,9 +497,28 @@ def add_task(mid:str,d:Text,u=Depends(user)):
 
 @app.get('/api/billing')
 def billing(u=Depends(user)):
+    from .core import balance_breakdown
+    from .catalog import order_plan
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
-        return {'plans':PLANS,'payment_enabled':enabled(),'payment_sandbox':sandbox_mode(),'balance':balance(c,u['id']),'entitlements':rows(c.execute('SELECT * FROM entitlements WHERE user_id=? ORDER BY created DESC',(u['id'],))),'orders':rows(c.execute('SELECT * FROM orders WHERE user_id=? ORDER BY created DESC LIMIT 100',(u['id'],))),'usage':rows(c.execute('SELECT u.*,COALESCE(r.amount,0) AS refunded FROM usage u LEFT JOIN usage_refunds r ON r.usage_id=u.id WHERE u.user_id=? ORDER BY u.created DESC LIMIT 100',(u['id'],)))}
+        total=balance(c,u['id']); breakdown=balance_breakdown(c,u['id'])
+        orders=rows(c.execute('SELECT * FROM orders WHERE user_id=? ORDER BY created DESC LIMIT 100',(u['id'],)))
+        for order in orders:
+            plan=order_plan(order)
+            order['plan_name']=plan['name'] if plan else order['plan']
+        entitlements=rows(c.execute('SELECT * FROM entitlements WHERE user_id=? ORDER BY created DESC',(u['id'],)))
+        for ent in entitlements:
+            original=c.execute('SELECT o.* FROM orders o LEFT JOIN billing_cycles bc ON bc.order_id=o.id WHERE o.id=? OR bc.entitlement_id=? LIMIT 1',(ent['order_id'],ent['id'])).fetchone()
+            plan=order_plan(original) if original else PLANS.get(ent['plan'])
+            ent['plan_name']=plan['name'] if plan else ent['plan']
+            ent['active']=ent['expires']>now()
+            if ent['permanent']: ent['expires']=None
+        subscriptions=rows(c.execute("SELECT * FROM orders WHERE user_id=? AND status='paid' AND billing_kind='subscription' AND subscription_end>? ORDER BY subscription_start",(u['id'],now())))
+        for order in subscriptions:
+            plan=order_plan(order);order['plan_name']=plan['name']
+            order['monthly_minutes']=plan['minutes'];order['monthly_requests']=plan['requests']
+            order['active']=order['subscription_start']<=now()<order['subscription_end']
+        return {'plans':PLANS,'payment_enabled':enabled(),'payment_sandbox':sandbox_mode(),'balance':total,'balance_breakdown':breakdown,'subscriptions':subscriptions,'entitlements':entitlements,'orders':orders,'usage':rows(c.execute('SELECT u.*,COALESCE(r.amount,0) AS refunded FROM usage u LEFT JOIN usage_refunds r ON r.usage_id=u.id WHERE u.user_id=? ORDER BY u.created DESC LIMIT 100',(u['id'],)))}
 @app.post('/api/orders')
 def create_order(d:Order,u=Depends(user)):
     if d.plan not in PLANS: raise HTTPException(400,'套餐不存在')
@@ -507,7 +526,7 @@ def create_order(d:Order,u=Depends(user)):
     order={'id':uid(),'user_id':u['id'],'plan':d.plan,'amount':PLANS[d.plan]['price'],**current_config()}
     try: url=payment_url(order)
     except Exception: raise HTTPException(503,'支付配置错误，请联系管理员')
-    with db() as c: c.execute('INSERT INTO orders(id,user_id,plan,amount,status,created,plan_snapshot,payment_app_id,payment_gateway,seller_id) VALUES(?,?,?,?,?,?,?,?,?,?)',(order['id'],u['id'],d.plan,order['amount'],'pending',now(),json.dumps(PLANS[d.plan],ensure_ascii=False),order['payment_app_id'],order['payment_gateway'],order['seller_id']))
+    with db() as c: c.execute('INSERT INTO orders(id,user_id,plan,amount,status,created,plan_snapshot,payment_app_id,payment_gateway,seller_id,billing_kind) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(order['id'],u['id'],d.plan,order['amount'],'pending',now(),json.dumps(PLANS[d.plan],ensure_ascii=False),order['payment_app_id'],order['payment_gateway'],order['seller_id'],PLANS[d.plan]['kind']))
     return {'id':order['id'],'url':url}
 @app.post('/api/orders/{order_id}/pay')
 def retry_order(order_id:str,u=Depends(user)):

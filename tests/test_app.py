@@ -25,7 +25,7 @@ def register(c,email):
     return r.json()['id']
 
 def grant(userid,minutes=10,requests=10):
-    with db() as c:c.execute('INSERT INTO entitlements VALUES(?,?,?,?,?,?,?,?)',(uid(),userid,None,'test',minutes,requests,expiry(30),now()))
+    with db() as c:c.execute('INSERT INTO entitlements(id,user_id,order_id,plan,minutes,requests,expires,created) VALUES(?,?,?,?,?,?,?,?)',(uid(),userid,None,'test',minutes,requests,expiry(30),now()))
 
 def test_isolation_and_transcription(client,monkeypatch,tmp_path):
     user=register(client,'one@example.test');grant(user)
@@ -81,7 +81,7 @@ def test_signed_payment_idempotent_and_amount_checked(client,monkeypatch,tmp_pat
     priv.write_bytes(private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
     pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
     for k,v in {'ALIPAY_APP_ID':'test-app','ALIPAY_SELLER_ID':'2088000000000001','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub),'ALIPAY_GATEWAY':'https://openapi.alipay.com/gateway.do'}.items(): monkeypatch.setenv(k,v)
-    order=client.post('/api/orders',json={'plan':'starter'}).json();assert order['url'].startswith('https://openapi.alipay.com/')
+    order=client.post('/api/orders',json={'plan':'pack_small'}).json();assert order['url'].startswith('https://openapi.alipay.com/')
     params={'app_id':'test-app','out_trade_no':order['id'],'total_amount':'9.90','trade_status':'TRADE_SUCCESS','trade_no':'trade-unique-1','seller_id':'2088000000000001','sign_type':'RSA2'}
     def sign(p):return base64.b64encode(private.sign(canonical(p,True).encode(),padding.PKCS1v15(),hashes.SHA256())).decode()
     wrong={**params,'total_amount':'0.01'};wrong['sign']=sign(wrong)
@@ -92,7 +92,7 @@ def test_signed_payment_idempotent_and_amount_checked(client,monkeypatch,tmp_pat
     params['sign']=sign(params)
     assert client.post('/api/payments/alipay/notify',data=params).text=='success'
     assert client.post('/api/payments/alipay/notify',data=params).text=='success'
-    assert client.get('/api/me').json()['balance']=={'minutes':60,'requests':50}
+    assert client.get('/api/me').json()['balance']=={'minutes':60,'requests':20}
     tamper={**params,'total_amount':'9.91'}
     assert client.post('/api/payments/alipay/notify',data=tamper).text=='failure'
     with db() as c: assert c.execute('SELECT COUNT(*) n FROM entitlements WHERE order_id=?',(order['id'],)).fetchone()['n']==1
@@ -107,7 +107,7 @@ def test_annual_month_boundaries_and_entitlement_snapshot(client):
     snapshot={'name':'annual','price':29900,'minutes':123,'requests':45,'days':365,'months':12}
     with db() as c:
         c.execute('INSERT INTO orders(id,user_id,plan,amount,status,created,paid_at,plan_snapshot) VALUES(?,?,?,?,?,?,?,?)',(order,userid,'year',29900,'paid',past.isoformat(),past.isoformat(),json.dumps(snapshot)))
-        c.execute('INSERT INTO entitlements VALUES(?,?,?,?,?,?,?,?)',(first,userid,order,'year',0,0,add_months(past,1).isoformat(),past.isoformat()))
+        c.execute('INSERT INTO entitlements(id,user_id,order_id,plan,minutes,requests,expires,created) VALUES(?,?,?,?,?,?,?,?)',(first,userid,order,'year',0,0,add_months(past,1).isoformat(),past.isoformat()))
         c.execute('INSERT INTO billing_cycles VALUES(?,?,?)',(order,0,first))
         refresh_cycles(c,userid); refresh_cycles(c,userid)
         current=c.execute('SELECT * FROM entitlements WHERE user_id=? AND expires>?',(userid,now())).fetchall()
@@ -151,7 +151,7 @@ def test_refresh_confirms_only_matching_verified_order_and_is_idempotent(client,
     priv.write_bytes(private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
     pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
     for k,v in {'ALIPAY_APP_ID':'test-reconcile','ALIPAY_SELLER_ID':'2088000000000002','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub),'ALIPAY_GATEWAY':'https://openapi.alipay.com/gateway.do'}.items():monkeypatch.setenv(k,v)
-    result=client.post('/api/orders',json={'plan':'starter'});assert result.status_code==200,result.text
+    result=client.post('/api/orders',json={'plan':'pack_small'});assert result.status_code==200,result.text
     oid=result.json()['id']; trade='query-'+uuid.uuid4().hex
     bad={'code':'10000','out_trade_no':oid,'trade_status':'TRADE_SUCCESS','trade_no':trade,'total_amount':'0.01'}
     async def fake_query(order_id):return bad
@@ -163,7 +163,7 @@ def test_refresh_confirms_only_matching_verified_order_and_is_idempotent(client,
     del bad['seller_id']
     assert client.post(f'/api/orders/{oid}/refresh').json()['status']=='paid'
     assert client.post(f'/api/orders/{oid}/refresh').json()['status']=='paid'
-    assert client.get('/api/me').json()['balance']=={'minutes':60,'requests':50}
+    assert client.get('/api/me').json()['balance']=={'minutes':60,'requests':20}
     with db() as c:assert c.execute('SELECT COUNT(*) n FROM entitlements WHERE order_id=?',(oid,)).fetchone()['n']==1
 
 
@@ -174,7 +174,7 @@ def test_payment_prevents_cross_environment_and_rejects_wrong_seller(client,monk
     priv.write_bytes(private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
     pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
     for k,v in {'ALIPAY_APP_ID':'env-test','ALIPAY_SELLER_ID':'2088000000000003','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub),'ALIPAY_GATEWAY':'https://openapi.alipay.com/gateway.do'}.items():monkeypatch.setenv(k,v)
-    oid=client.post('/api/orders',json={'plan':'starter'}).json()['id']
+    oid=client.post('/api/orders',json={'plan':'pack_small'}).json()['id']
     params={'app_id':'env-test','out_trade_no':oid,'total_amount':'9.90','trade_status':'TRADE_SUCCESS','trade_no':'seller-check','seller_id':'2088000000000004','sign_type':'RSA2'}
     params['sign']=base64.b64encode(private.sign(canonical(params,True).encode(),padding.PKCS1v15(),hashes.SHA256())).decode()
     assert client.post('/api/payments/alipay/notify',data=params).text=='failure'
@@ -191,7 +191,7 @@ def test_closed_notification_never_grants_credit(client,monkeypatch,tmp_path):
     priv.write_bytes(private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
     pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
     for k,v in {'ALIPAY_APP_ID':'test-closed','ALIPAY_SELLER_ID':'2088000000000005','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub),'ALIPAY_GATEWAY':'https://openapi.alipay.com/gateway.do'}.items():monkeypatch.setenv(k,v)
-    oid=client.post('/api/orders',json={'plan':'starter'}).json()['id']
+    oid=client.post('/api/orders',json={'plan':'pack_small'}).json()['id']
     p={'app_id':'test-closed','out_trade_no':oid,'total_amount':'9.90','trade_status':'TRADE_CLOSED','trade_no':'closed-trade','seller_id':'2088000000000005','refund_fee':'0.00','gmt_refund':'null','out_biz_no':'null','sign_type':'RSA2'}
     p['sign']=base64.b64encode(private.sign(canonical(p,True).encode(),padding.PKCS1v15(),hashes.SHA256())).decode()
     assert client.post('/api/payments/alipay/notify',data=p).text=='success'
@@ -236,7 +236,7 @@ def test_end_to_end_reconcile_verifies_signed_alipay_response(client,monkeypatch
     priv.write_bytes(private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
     pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
     for k,v in {'ALIPAY_APP_ID':'mock-gateway','ALIPAY_SELLER_ID':'2088000000000006','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub),'ALIPAY_GATEWAY':'https://openapi.alipay.com/gateway.do'}.items():monkeypatch.setenv(k,v)
-    oid=client.post('/api/orders',json={'plan':'starter'}).json()['id']
+    oid=client.post('/api/orders',json={'plan':'pack_small'}).json()['id']
     def gateway(request):
         params={k:v[0] for k,v in parse_qs(request.content.decode()).items()}
         private.public_key().verify(base64.b64decode(params['sign']),canonical(params).encode(),padding.PKCS1v15(),hashes.SHA256())
@@ -368,7 +368,7 @@ def test_temporary_test_plan_is_opt_in_and_paid_order_survives_disable(client,mo
     enabled={**clean,'ENABLE_TEST_PLAN':'true'}
     assert json.loads(subprocess.check_output([sys.executable,'-c',code],env=clean,text=True)) is None
     plan=json.loads(subprocess.check_output([sys.executable,'-c',code],env=enabled,text=True))
-    assert (plan['price'],plan['minutes'],plan['requests'],plan['days'])==(99,5,5,365)
+    assert (plan['price'],plan['minutes'],plan['requests'],plan['permanent'])==(99,5,5,True)
     userid=register(client,'test99-'+uuid.uuid4().hex[:8]+'@example.test')
     private=rsa.generate_private_key(public_exponent=65537,key_size=2048)
     priv=tmp_path/'test99-private.pem';pub=tmp_path/'test99-public.pem'

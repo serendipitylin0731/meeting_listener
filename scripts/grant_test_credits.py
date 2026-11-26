@@ -15,6 +15,6 @@ def main():
     with db() as c:
         user=c.execute('SELECT id FROM users WHERE email=?',(a.email.strip().lower(),)).fetchone()
         if not user: parser.error('账号不存在，请先注册')
-        c.execute('INSERT INTO entitlements VALUES(?,?,?,?,?,?,?,?)',(uid(),user['id'],None,'管理员测试额度',a.minutes,a.requests,expiry(a.days),now()))
+        c.execute('INSERT INTO entitlements(id,user_id,order_id,plan,minutes,requests,expires,created) VALUES(?,?,?,?,?,?,?,?)',(uid(),user['id'],None,'管理员测试额度',a.minutes,a.requests,expiry(a.days),now()))
     print('测试额度已发放')
 if __name__=='__main__': main()

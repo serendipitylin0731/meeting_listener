@@ -24,6 +24,10 @@ async def query_asr(task):
     return resp.json().get('result',{})
 
 async def chat(messages,max_tokens=1500):
+    # Bound the per-credit spend using a conservative UTF-8 byte budget plus framing.
+    if not 1<=max_tokens<=2200: raise ValueError('AI 输出长度超过单次额度上限')
+    if sum(len(m['content'].encode('utf-8'))+512 for m in messages)>32000:
+        raise ValueError('AI 输入内容超过单次额度上限')
     key=os.getenv('DEEPSEEK_API','').strip()
     if not key: raise RuntimeError('未配置 DeepSeek API Key')
     payload={'model':os.getenv('DEEPSEEK_MODEL','deepseek-flash'),'messages':messages,'max_tokens':max_tokens,'temperature':0.2,'thinking':{'type':'disabled'}}
