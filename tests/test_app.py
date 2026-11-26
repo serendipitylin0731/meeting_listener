@@ -358,3 +358,34 @@ def test_half_refund_is_idempotent_and_handles_multiple_packages(client):
         assert c.execute('SELECT amount FROM usage WHERE id=?',(usage,)).fetchone()['amount']==1.5
         assert c.execute('SELECT SUM(amount) n FROM usage_allocations WHERE usage_id=?',(usage,)).fetchone()['n']==1.5
         assert c.execute('SELECT amount FROM usage_refunds WHERE usage_id=?',(usage,)).fetchone()['amount']==1.5
+
+
+def test_temporary_test_plan_is_opt_in_and_paid_order_survives_disable(client,monkeypatch,tmp_path):
+    import json, sys, uuid
+    from app import pay
+    code="from app.pay import PLANS; import json; print(json.dumps(PLANS.get('test99')))"
+    clean={**os.environ,'ENABLE_TEST_PLAN':'false'}
+    enabled={**clean,'ENABLE_TEST_PLAN':'true'}
+    assert json.loads(subprocess.check_output([sys.executable,'-c',code],env=clean,text=True)) is None
+    plan=json.loads(subprocess.check_output([sys.executable,'-c',code],env=enabled,text=True))
+    assert (plan['price'],plan['minutes'],plan['requests'],plan['days'])==(99,5,5,365)
+    userid=register(client,'test99-'+uuid.uuid4().hex[:8]+'@example.test')
+    private=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+    priv=tmp_path/'test99-private.pem';pub=tmp_path/'test99-public.pem'
+    priv.write_bytes(private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
+    pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
+    for k,v in {'ALIPAY_APP_ID':'test-app','ALIPAY_SELLER_ID':'2088000000000001','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub),'ALIPAY_GATEWAY':'https://openapi.alipay.com/gateway.do'}.items():monkeypatch.setenv(k,v)
+    monkeypatch.setitem(pay.PLANS,'test99',plan)
+    result=client.post('/api/orders',json={'plan':'test99'})
+    assert result.status_code==200
+    order=result.json()
+    with db() as c:
+        row=c.execute('SELECT amount,plan_snapshot FROM orders WHERE id=?',(order['id'],)).fetchone()
+        assert row['amount']==99 and json.loads(row['plan_snapshot'])==plan
+    monkeypatch.delitem(pay.PLANS,'test99')
+    params={'app_id':'test-app','out_trade_no':order['id'],'total_amount':'0.99','trade_status':'TRADE_SUCCESS','trade_no':'test99-'+uuid.uuid4().hex,'seller_id':'2088000000000001','sign_type':'RSA2'}
+    params['sign']=base64.b64encode(private.sign(canonical(params,True).encode(),padding.PKCS1v15(),hashes.SHA256())).decode()
+    assert client.post('/api/payments/alipay/notify',data=params).text=='success'
+    assert client.post('/api/payments/alipay/notify',data=params).text=='success'
+    assert client.get('/api/me').json()['balance']=={'minutes':5,'requests':5}
+    with db() as c: assert c.execute('SELECT COUNT(*) n FROM entitlements WHERE order_id=?',(order['id'],)).fetchone()['n']==1

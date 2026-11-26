@@ -17,6 +17,9 @@ PLANS={
  'team':{'name':'高额度月卡','price':9990,'minutes':1200,'requests':800,'days':30,'months':1},
  'year':{'name':'个人年卡','price':29900,'minutes':300,'requests':200,'days':365,'months':12},
 }
+# Enable only during payment integration testing; existing order snapshots remain valid after removal.
+if os.getenv('ENABLE_TEST_PLAN','').strip().lower() in ('1','true','yes'):
+    PLANS={'test99':{'name':'临时支付测试包','price':99,'minutes':5,'requests':5,'days':365},**PLANS}
 PRODUCTION_GATEWAY='https://openapi.alipay.com/gateway.do'
 SANDBOX_GATEWAY='https://openapi-sandbox.dl.alipaydev.com/gateway.do'
 
