@@ -86,7 +86,7 @@ def init():
         for m in c.execute("SELECT * FROM meetings WHERE audio_path IS NOT NULL OR status='录音中' OR EXISTS (SELECT 1 FROM segments s WHERE s.meeting_id=meetings.id AND s.recording_id IS NULL)").fetchall():
             if c.execute('SELECT 1 FROM recordings WHERE meeting_id=?',(m['id'],)).fetchone():continue
             has_segments=bool(c.execute('SELECT 1 FROM segments WHERE meeting_id=?',(m['id'],)).fetchone())
-            c.execute('INSERT INTO recordings(id,meeting_id,title,source_type,created,status,audio_path,original_path,duration,error,transcript_kind) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(m['id'],m['id'],m['title'],'live' if (m['original_path'] or '').endswith('.pcm') else 'upload',m['created'],m['status'],m['audio_path'],m['original_path'],m['duration'],m['error'],'final' if has_segments else 'none'))
+            c.execute('INSERT INTO recordings(id,meeting_id,title,source_type,created,status,audio_path,original_path,duration,error,transcript_kind) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(m['id'],m['id'],m['title'],'live' if m['status']=='录音中' or (m['original_path'] or '').endswith('.pcm') else 'upload',m['created'],m['status'],m['audio_path'],m['original_path'],m['duration'],m['error'],'final' if has_segments else 'none'))
             c.execute('UPDATE segments SET recording_id=? WHERE meeting_id=? AND recording_id IS NULL',(m['id'],m['id']))
             c.execute('UPDATE jobs SET recording_id=? WHERE meeting_id=? AND recording_id IS NULL',(m['id'],m['id']))
         c.execute('CREATE TABLE IF NOT EXISTS ai_settlements(usage_id TEXT PRIMARY KEY REFERENCES usage(id),tokens INTEGER NOT NULL)')

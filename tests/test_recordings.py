@@ -90,3 +90,24 @@ def test_live_and_uploaded_recordings_coexist_and_live_text_persists(client,monk
     live=next(r for r in m['recordings'] if r['id']==rid)
     assert live['has_audio'] and live['live_text']=='实时讨论已保存' and live['transcript_kind']=='live'
     assert next(s for s in m['segments'] if s['recording_id']==rid)['text']=='实时讨论已保存'
+
+
+def test_legacy_audio_segments_jobs_migrate_idempotently(tmp_path,monkeypatch):
+    import sqlite3
+    from app import db as database
+    path=tmp_path/'legacy.sqlite3';monkeypatch.setattr(database,'DB',path)
+    c=sqlite3.connect(path);c.executescript("""
+    CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT UNIQUE NOT NULL,password TEXT NOT NULL,name TEXT NOT NULL,created TEXT NOT NULL);
+    CREATE TABLE workspaces(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),name TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',created TEXT NOT NULL);
+    CREATE TABLE meetings(id TEXT PRIMARY KEY,workspace_id TEXT NOT NULL REFERENCES workspaces(id),title TEXT NOT NULL,description TEXT NOT NULL DEFAULT '',created TEXT NOT NULL,status TEXT NOT NULL DEFAULT '新建',audio_path TEXT,duration REAL,summary TEXT NOT NULL DEFAULT '',error TEXT,original_path TEXT);
+    CREATE TABLE segments(id TEXT PRIMARY KEY,meeting_id TEXT NOT NULL REFERENCES meetings(id),start_ms INTEGER NOT NULL,end_ms INTEGER NOT NULL,speaker TEXT NOT NULL,text TEXT NOT NULL,original TEXT NOT NULL);
+    INSERT INTO users VALUES('u','legacy-recording@example.test','hash','user','2026-01-01');
+    INSERT INTO workspaces VALUES('w','u','旧工作区','','2026-01-01');
+    INSERT INTO meetings VALUES('m','w','历史会议','','2026-01-01','已完成','legacy.mp3',120,'旧纪要',NULL,'legacy.wav');
+    INSERT INTO segments VALUES('segment','m',0,1000,'发言人','旧转写','旧转写');
+    """);c.commit();c.close();database.init();database.init()
+    with database.db() as c:
+        r=c.execute("SELECT * FROM recordings WHERE meeting_id='m'").fetchall();assert len(r)==1
+        assert r[0]['id']=='m' and r[0]['audio_path']=='legacy.mp3' and r[0]['transcript_kind']=='final'
+        assert c.execute("SELECT recording_id FROM segments WHERE id='segment'").fetchone()[0]=='m'
+        assert c.execute("SELECT summary FROM meetings WHERE id='m'").fetchone()[0]=='旧纪要'

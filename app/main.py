@@ -279,7 +279,7 @@ async def resume_jobs():
         c.execute("UPDATE jobs SET status='submitted' WHERE status='submitting'")
         pending=rows(c.execute("SELECT id FROM jobs WHERE status='submitted'"))
         summaries=rows(c.execute("SELECT id FROM jobs WHERE status='done' AND summary_state='queued'"))
-        recordings=rows(c.execute("SELECT id,meeting_id FROM recordings WHERE status='录音中'"))
+        recordings=rows(c.execute("SELECT * FROM recordings WHERE status='录音中'"))
     for job in pending: asyncio.create_task(run_job(job['id']))
     for job in summaries: asyncio.create_task(run_auto_summary(job['id']))
     for recording in recordings:
@@ -291,7 +291,11 @@ async def resume_jobs():
         try:
             proc=await asyncio.create_subprocess_exec(media_binary('ffmpeg'),'-v','error','-nostdin','-f','s16le','-ar','16000','-ac','1','-i',str(raw),'-codec:a','libmp3lame','-b:a','32k',str(target),stderr=asyncio.subprocess.DEVNULL)
             if await proc.wait()!=0: raise RuntimeError('音频转换失败')
-            with db() as c:c.execute("UPDATE recordings SET status='待转写',audio_path=?,original_path=?,duration=? WHERE id=?",(target.name,raw.name,raw.stat().st_size/32000,rid));mark_changed(c,mid)
+            with db() as c:
+                text=recording['live_text']
+                c.execute("UPDATE recordings SET status=?,audio_path=?,original_path=?,duration=?,transcript_kind=? WHERE id=?",('已录入' if text else '待转写',target.name,raw.name,raw.stat().st_size/32000,'live' if text else 'none',rid))
+                if text and not c.execute('SELECT 1 FROM segments WHERE recording_id=?',(rid,)).fetchone():c.execute('INSERT INTO segments(id,meeting_id,recording_id,start_ms,end_ms,speaker,text,original) VALUES(?,?,?,?,?,?,?,?)',(uid(),mid,rid,0,int(raw.stat().st_size/32),'实时录入',text,text))
+                mark_changed(c,mid)
         except Exception:
             with db() as c:c.execute("UPDATE recordings SET status='录音保存失败',error=? WHERE id=?",('已保留原始录音，请联系管理员恢复',rid));sync_meeting(c,mid)
     app.state.payment_reconciliation=asyncio.create_task(reconcile_pending_orders())
