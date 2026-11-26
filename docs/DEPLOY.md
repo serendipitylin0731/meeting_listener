@@ -1,5 +1,21 @@
 # 自有服务器部署（Alibaba Cloud Linux 3）
 
+## 当前服务器的运行方式
+
+当前实际项目路径为 `/root/meeting_listener`，使用 `meeting` tmux 会话运行，监听 `127.0.0.1:3820`。现有宝塔 Nginx 负责域名和 HTTPS。原 `evidenceflow.service` 已停用，避免与 tmux 抢占端口。tmux 不提供服务器重启后的自动启动。
+
+查看服务：`tmux attach-session -t '=meeting'`，先按 Ctrl+B，再按 D 即可脱离且保留服务。新启动命令（仅在原进程已停止、3820 已空闲时使用）：
+
+```bash
+cd /root/meeting_listener
+tmux new-session -d -s meeting 'cd /root/meeting_listener && exec env ENABLE_TEST_PLAN=false .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 3820 --workers 1 --no-access-log --proxy-headers --forwarded-allow-ips=127.0.0.1'
+curl -fsS http://127.0.0.1:3820/api/health
+```
+
+每次更新前备份 SQLite 数据库及源码，保留 `.env`、`keys/`、`data/`、`.venv/`；仅同步源代码。新版本会自动增加额度类型、永久标记和订阅起止字段，迁移应先在数据库备份上验证。旧按量包的余量升级为永久有效，已购订阅按原快照履约。
+
+以下是另行使用 `/opt/evidenceflow` 和 systemd 的完整安装参考，不要在当前 tmux 部署旁再启动第二个实例。
+
 本说明适用于单台 Alibaba Cloud Linux 3 服务器，使用 Python 3.11、SQLite 和一个应用进程。域名示例为 `www.serendipity-lin.cn`，安装路径为 `/opt/evidenceflow`。服务器需要能访问模型服务和支付宝；中国大陆网站的备案、支付宝产品签约以主管部门和支付宝实际要求为准。这里是操作说明，不代表项目已经部署或完成真实收款验证。
 
 现有域名承载 3820 项目，切换前请备份其数据、反向代理配置和证书。之前检查时 80/443 已被占用，而 nginx 系统服务未运行，因此先确认实际接收流量的服务和它的配置，不能假定重启 nginx 就能替换现有站点。应用的 8000 端口仅监听本机，不要对公网开放。
@@ -66,7 +82,7 @@ curl -fsS https://www.serendipity-lin.cn/api/health
 
 1. 在 [支付宝 AI 网页应用收款接入指南](https://aipay.alipay.com/docs/vibe-pay/ai-web-app-payment-qianyi/ai-web-app-payment-integration-guide.html)完成产品开通、签约、网站信息和正式密钥配置。未上线网站可按支付宝页面要求提供首页、服务页和支付页截图；额度和有效期以审核为准。
 2. 异步通知地址为 `https://www.serendipity-lin.cn/api/payments/alipay/notify`，回跳地址为 `https://www.serendipity-lin.cn/?payment=return`。回跳仅供展示；发放额度依赖经过验签和订单核对的通知或主动查单结果。
-3. 先用对应的沙箱 AppID、密钥和网关完成沙箱端到端支付、重复通知及异常金额测试，再切换回正式配置并核实签约、退款和对账流程。本机已验证正式网关的签名查单，但尚未完成真实支付和公网回调联调；上线收款前必须在服务器上实测。
+3. 先用对应的沙箱 AppID、密钥和网关完成沙箱端到端支付、重复通知及异常金额测试，再切换回正式配置并核实签约、退款和对账流程。2026-11-26 已通过官方 Agent 支付完成真实 0.99 元交易，收到并验签支付宝通知，确认重复通知没有重复发放额度；正式退款仍需另行在支付宝后台测试。
 
 ## 6. 备份
 
