@@ -5,7 +5,7 @@ import pytest
 from test_app import client,register,grant
 from app import core,pay
 from app.db import db
-from app.catalog import PLANS,PERPETUAL_EXPIRY
+from app.catalog import PLANS,PERPETUAL_EXPIRY,LEGACY_TOKEN_UNIT as U
 
 
 def freeze(monkeypatch,value):
@@ -36,7 +36,7 @@ def test_subscription_first_even_when_package_expires_earlier(client,monkeypatch
     with db() as c:
         c.execute('BEGIN IMMEDIATE');purchase(c,u,'sub_lite_1')
         usage=core.charge(c,u,'minutes',121,'跨额度来源')
-        assert core.balance_breakdown(c,u)=={'subscription':{'minutes':0,'requests':30},'package':{'minutes':1,'requests':2}}
+        assert core.balance_breakdown(c,u)=={'subscription':{'minutes':0,'tokens':160000},'package':{'minutes':1,'tokens':2*U}}
         core.refund(c,usage);core.refund(c,usage)
         assert core.balance(c,u)['minutes']==61.5
         assert c.execute('SELECT SUM(amount) FROM usage_allocations WHERE usage_id=?',(usage,)).fetchone()[0]==60.5
@@ -50,19 +50,19 @@ def test_six_month_subscription_month_end_no_rollover_and_queued_renewal(client,
         a=c.execute('SELECT * FROM orders WHERE id=?',(first,)).fetchone();b=c.execute('SELECT * FROM orders WHERE id=?',(second,)).fetchone()
         assert a['subscription_end']=='2028-07-31T12:00:00+00:00'
         assert b['subscription_start']==a['subscription_end']
-        assert core.balance(c,u)=={'minutes':120,'requests':30}
+        assert core.balance(c,u)=={'minutes':120,'tokens':160000}
         assert c.execute('SELECT COUNT(*) FROM billing_cycles WHERE order_id=?',(second,)).fetchone()[0]==0
     freeze(monkeypatch,datetime(2028,2,29,12,tzinfo=timezone.utc))
     with db() as c:
         c.execute('BEGIN IMMEDIATE');core.refresh_cycles(c,u);core.refresh_cycles(c,u)
-        assert core.balance(c,u)=={'minutes':120,'requests':30}
+        assert core.balance(c,u)=={'minutes':120,'tokens':160000}
         assert c.execute('SELECT COUNT(*) FROM billing_cycles WHERE order_id=?',(first,)).fetchone()[0]==2
     freeze(monkeypatch,datetime(2028,7,31,12,tzinfo=timezone.utc))
     with db() as c:
-        c.execute('BEGIN IMMEDIATE');assert core.balance(c,u)=={'minutes':360,'requests':100}
+        c.execute('BEGIN IMMEDIATE');assert core.balance(c,u)=={'minutes':360,'tokens':640000}
         assert c.execute('SELECT COUNT(*) FROM billing_cycles WHERE order_id=?',(second,)).fetchone()[0]==1
     freeze(monkeypatch,datetime(2028,8,31,12,tzinfo=timezone.utc))
-    with db() as c:assert core.balance(c,u)=={'minutes':0,'requests':0}
+    with db() as c:assert core.balance(c,u)=={'minutes':0,'tokens':0}
 
 
 def test_permanent_package_survives_subscription_expiry_and_billing_shows_buckets(client,monkeypatch):
@@ -70,11 +70,11 @@ def test_permanent_package_survives_subscription_expiry_and_billing_shows_bucket
     with db() as c:
         c.execute('BEGIN IMMEDIATE');oid=purchase(c,u,'pack_small');purchase(c,u,'sub_lite_1')
     b=client.get('/api/billing').json()
-    assert b['balance_breakdown']=={'subscription':{'minutes':120,'requests':30},'package':{'minutes':60,'requests':20}}
+    assert b['balance_breakdown']=={'subscription':{'minutes':120,'tokens':160000},'package':{'minutes':60,'tokens':50000}}
     ent=next(x for x in b['entitlements'] if x['order_id']==oid)
     assert ent['permanent']==1 and ent['expires'] is None and ent['active']
     freeze(monkeypatch,datetime(2099,1,1,tzinfo=timezone.utc))
-    with db() as c:assert core.balance(c,u)=={'minutes':60,'requests':20}
+    with db() as c:assert core.balance(c,u)=={'minutes':60,'tokens':50000}
 
 
 def test_schema_upgrade_preserves_existing_subscription_and_makes_legacy_packs_permanent(monkeypatch,tmp_path):
@@ -93,16 +93,17 @@ def test_schema_upgrade_preserves_existing_subscription_and_makes_legacy_packs_p
     with database.db() as c:
         a=c.execute("SELECT * FROM entitlements WHERE id='pack'").fetchone();b=c.execute("SELECT * FROM entitlements WHERE id='sub'").fetchone()
         assert (a['minutes'],a['requests'],a['permanent'],a['expires'])==(23,17,1,PERPETUAL_EXPIRY)
+        assert a['tokens']==17*U
         assert b['kind']=='subscription' and b['expires']=='2026-12-01' and b['minutes']==29
 
 
 def test_catalog_margins_include_half_refunds_fees_and_operating_reserve():
     # Stress estimate: all 32KB count as input tokens, 2200 output tokens, 2x for half refunds.
-    ai=Decimal('0.1632');minute=Decimal(1)/30
+    ai=Decimal('0.000016');minute=Decimal(1)/30
     for key,p in PLANS.items():
         if key=='test99':continue
         months=p.get('months',1);revenue=Decimal(p['price'])/100
-        cost=(minute*p['minutes']+ai*p['requests'])*months
+        cost=(minute*p['minutes']+ai*p['tokens'])*months
         reserve=(Decimal({'lite':2,'standard':3,'pro':5}[p['tier']])*months if p['kind']=='subscription' else Decimal({'pack_small':'.5','pack_medium':'1.5','pack_large':'4'}[key]))
         margin=(revenue*Decimal('.92')-cost-reserve)/revenue
         assert margin>Decimal('.14'),(key,margin)
@@ -113,3 +114,52 @@ def test_provider_rejects_unbounded_requests_before_network():
     import asyncio
     with pytest.raises(ValueError):asyncio.run(chat([{'role':'user','content':'a'*32000}],2200))
     with pytest.raises(ValueError):asyncio.run(chat([{'role':'user','content':'hi'}],2201))
+
+
+def test_actual_tokens_settled_once_and_unused_reservation_released(client,monkeypatch):
+    from app.ai_usage import record_tokens,settle_ai
+    from app import providers
+    u=register(client,'token-meter@example.test');grant(u,minutes=1,requests=2)
+    mid=client.post('/api/meetings',json={'title':'用量测试'}).json()['id']
+    tid=client.post(f'/api/meetings/{mid}/threads',json={'title':'问答'}).json()['id']
+    async def reply(*a,**k):record_tokens(120,30);return '已收到'
+    monkeypatch.setattr(providers,'chat',reply)
+    assert client.post(f'/api/threads/{tid}/messages',json={'text':'这场会议讨论什么？'}).status_code==200
+    assert client.get('/api/me').json()['balance']['tokens']==2*U-150
+    with db() as c:
+        row=c.execute('SELECT * FROM usage WHERE user_id=?',(u,)).fetchone()
+        assert row['kind']=='tokens' and row['amount']==150
+        assert c.execute('SELECT SUM(amount) FROM usage_allocations WHERE usage_id=?',(row['id'],)).fetchone()[0]==150
+        settle_ai(c,row['id'],150);assert core.balance(c,u)['tokens']==2*U-150
+
+
+def test_token_failures_refund_half_reservation_and_keep_audit(client,monkeypatch):
+    from app import providers
+    u=register(client,'token-fail@example.test');grant(u,requests=2)
+    mid=client.post('/api/meetings',json={'title':'失败测试'}).json()['id'];tid=client.post(f'/api/meetings/{mid}/threads',json={'title':'问答'}).json()['id']
+    async def fail(*a,**k):raise RuntimeError('provider failed')
+    monkeypatch.setattr(providers,'chat',fail)
+    assert client.post(f'/api/threads/{tid}/messages',json={'text':'你好'}).status_code==502
+    with db() as c:
+        row=c.execute('SELECT * FROM usage WHERE user_id=?',(u,)).fetchone();assert row['amount']==U/2
+        core.refund(c,row['id']);assert core.balance(c,u)['tokens']==1.5*U
+
+
+def test_upgrade_value_increases_faster_than_price():
+    a,b,c=[PLANS['sub_'+t+'_1'] for t in ('lite','standard','pro')]
+    assert b['tokens']/a['tokens']>b['price']/a['price']
+    assert c['tokens']/b['tokens']>c['price']/b['price']
+    assert c['minutes']/b['minutes']>c['price']/b['price']
+
+
+def test_real_provider_usage_fields_drive_token_charge(client,monkeypatch):
+    import httpx
+    from app import providers
+    u=register(client,'reported-usage@example.test');grant(u,requests=2)
+    mid=client.post('/api/meetings',json={'title':'实际用量'}).json()['id'];tid=client.post(f'/api/meetings/{mid}/threads',json={'title':'问答'}).json()['id']
+    original=httpx.AsyncClient
+    def response(request):return httpx.Response(200,json={'choices':[{'message':{'content':'已回复'}}],'usage':{'prompt_tokens':150,'completion_tokens':30,'total_tokens':180}})
+    monkeypatch.setattr(providers.httpx,'AsyncClient',lambda **kwargs:original(transport=httpx.MockTransport(response),**kwargs))
+    monkeypatch.setenv('DEEPSEEK_API','test-provider-key')
+    assert client.post(f'/api/threads/{tid}/messages',json={'text':'概括这场会议'}).status_code==200
+    assert client.get('/api/me').json()['balance']['tokens']==2*U-180

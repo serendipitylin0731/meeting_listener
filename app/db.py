@@ -89,4 +89,11 @@ def init():
             c.execute('INSERT INTO recordings(id,meeting_id,title,source_type,created,status,audio_path,original_path,duration,error,transcript_kind) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(m['id'],m['id'],m['title'],'live' if (m['original_path'] or '').endswith('.pcm') else 'upload',m['created'],m['status'],m['audio_path'],m['original_path'],m['duration'],m['error'],'final' if has_segments else 'none'))
             c.execute('UPDATE segments SET recording_id=? WHERE meeting_id=? AND recording_id IS NULL',(m['id'],m['id']))
             c.execute('UPDATE jobs SET recording_id=? WHERE meeting_id=? AND recording_id IS NULL',(m['id'],m['id']))
+        c.execute('CREATE TABLE IF NOT EXISTS ai_settlements(usage_id TEXT PRIMARY KEY REFERENCES usage(id),tokens INTEGER NOT NULL)')
+        if 'tokens' not in {r['name'] for r in c.execute('PRAGMA table_info(entitlements)')}:
+            c.execute('ALTER TABLE entitlements ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0')
+            c.execute('UPDATE entitlements SET tokens=CAST(ROUND(requests*34200) AS INTEGER)')
+            c.execute("UPDATE usage_allocations SET amount=amount*34200 WHERE usage_id IN (SELECT id FROM usage WHERE kind='requests')")
+            c.execute("UPDATE usage_refunds SET amount=amount*34200 WHERE usage_id IN (SELECT id FROM usage WHERE kind='requests')")
+            c.execute("UPDATE usage SET amount=amount*34200,kind='tokens' WHERE kind='requests'")
         c.execute('CREATE UNIQUE INDEX IF NOT EXISTS orders_trade_no_unique ON orders(trade_no) WHERE trade_no IS NOT NULL')

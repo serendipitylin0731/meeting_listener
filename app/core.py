@@ -2,6 +2,7 @@ import base64, hashlib, hmac, os, secrets, uuid, json
 from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException, Request
 from .db import db
+from .catalog import token_quota
 
 def uid(): return uuid.uuid4().hex
 def now(): return datetime.now(timezone.utc).isoformat()
@@ -53,7 +54,7 @@ def add_months(date,months):
 def grant_subscription_cycle(c,order,plan,start,cycle):
     if c.execute('SELECT 1 FROM billing_cycles WHERE order_id=? AND cycle=?',(order['id'],cycle)).fetchone(): return
     begin=add_months(start,cycle); end=add_months(start,cycle+1); ent=uid()
-    c.execute('INSERT INTO entitlements(id,user_id,order_id,plan,minutes,requests,expires,created,kind,permanent) VALUES(?,?,?,?,?,?,?,?,?,?)',(ent,order['user_id'],order['id'] if cycle==0 else None,order['plan'],plan['minutes'],plan['requests'],end.isoformat(),begin.isoformat(),'subscription',0))
+    c.execute('INSERT INTO entitlements(id,user_id,order_id,plan,minutes,requests,expires,created,kind,permanent,tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(ent,order['user_id'],order['id'] if cycle==0 else None,order['plan'],plan['minutes'],plan.get('requests',0),end.isoformat(),begin.isoformat(),'subscription',0,token_quota(plan)))
     c.execute('INSERT INTO billing_cycles VALUES(?,?,?)',(order['id'],cycle,ent))
 
 def refresh_cycles(c,userid):
@@ -75,18 +76,18 @@ def refresh_cycles(c,userid):
 
 def balance_breakdown(c,userid):
     refresh_cycles(c,userid)
-    result={'subscription':{'minutes':0,'requests':0},'package':{'minutes':0,'requests':0}}
-    for row in c.execute('SELECT kind,COALESCE(SUM(minutes),0) m,COALESCE(SUM(requests),0) r FROM entitlements WHERE user_id=? AND expires>? GROUP BY kind',(userid,now())):
-        result[row['kind']]={'minutes':row['m'],'requests':row['r']}
+    result={'subscription':{'minutes':0,'tokens':0},'package':{'minutes':0,'tokens':0}}
+    for row in c.execute('SELECT kind,COALESCE(SUM(minutes),0) m,COALESCE(SUM(tokens),0) r FROM entitlements WHERE user_id=? AND expires>? GROUP BY kind',(userid,now())):
+        result[row['kind']]={'minutes':row['m'],'tokens':row['r']}
     return result
 
 def balance(c,userid):
     refresh_cycles(c,userid)
-    row=c.execute('SELECT COALESCE(SUM(minutes),0) m,COALESCE(SUM(requests),0) r FROM entitlements WHERE user_id=? AND expires>?',(userid,now())).fetchone()
-    return {'minutes':row['m'],'requests':row['r']}
+    row=c.execute('SELECT COALESCE(SUM(minutes),0) m,COALESCE(SUM(tokens),0) r FROM entitlements WHERE user_id=? AND expires>?',(userid,now())).fetchone()
+    return {'minutes':row['m'],'tokens':row['r']}
 
 def charge(c,userid,kind,amount,description):
-    if kind not in ('minutes','requests') or amount<1: raise ValueError('invalid charge')
+    if kind not in ('minutes','requests','tokens') or amount<1: raise ValueError('invalid charge')
     refresh_cycles(c,userid)
     rows=c.execute(f"SELECT id,{kind} AS available FROM entitlements WHERE user_id=? AND expires>? AND {kind}>0 ORDER BY CASE WHEN kind='subscription' THEN 0 ELSE 1 END,expires,created,id",(userid,now())).fetchall()
     if sum(r['available'] for r in rows)<amount: raise HTTPException(402,'可用额度不足，请先购买套餐')
@@ -100,23 +101,23 @@ def charge(c,userid,kind,amount,description):
         if left==0: break
     return use
 
-def refund(c,usage_id):
-    """Return half of a failed, reserved usage exactly once, preserving its audit trail."""
+def restore_usage(c,usage_id,amount):
+    if amount<=0:return
     row=c.execute('SELECT kind,amount FROM usage WHERE id=?',(usage_id,)).fetchone()
-    if not row: return
-    amount=row['amount']/2
-    inserted=c.execute('INSERT OR IGNORE INTO usage_refunds(usage_id,amount,created) VALUES(?,?,?)',(usage_id,amount,now()))
-    if inserted.rowcount!=1:return
+    if not row or amount>row['amount']:raise RuntimeError('无效的额度返还')
     left=amount
-    # Restore the most recently consumed allocations first.
     for a in c.execute('SELECT * FROM usage_allocations WHERE usage_id=? ORDER BY rowid DESC',(usage_id,)).fetchall():
-        restored=min(left,a['amount'])
-        c.execute(f'UPDATE entitlements SET {row["kind"]}={row["kind"]}+? WHERE id=?',(restored,a['entitlement_id']))
-        if restored==a['amount']:
-            c.execute('DELETE FROM usage_allocations WHERE usage_id=? AND entitlement_id=?',(usage_id,a['entitlement_id']))
-        else:
-            c.execute('UPDATE usage_allocations SET amount=amount-? WHERE usage_id=? AND entitlement_id=?',(restored,usage_id,a['entitlement_id']))
+        restored=min(left,a['amount']);c.execute(f'UPDATE entitlements SET {row["kind"]}={row["kind"]}+? WHERE id=?',(restored,a['entitlement_id']))
+        if restored==a['amount']:c.execute('DELETE FROM usage_allocations WHERE usage_id=? AND entitlement_id=?',(usage_id,a['entitlement_id']))
+        else:c.execute('UPDATE usage_allocations SET amount=amount-? WHERE usage_id=? AND entitlement_id=?',(restored,usage_id,a['entitlement_id']))
         left-=restored
         if not left:break
-    if left: raise RuntimeError('额度分配记录不完整')
+    if left:raise RuntimeError('额度分配记录不完整')
     c.execute('UPDATE usage SET amount=amount-? WHERE id=?',(amount,usage_id))
+
+def refund(c,usage_id):
+    row=c.execute('SELECT amount FROM usage WHERE id=?',(usage_id,)).fetchone()
+    if not row:return
+    amount=row['amount']/2
+    inserted=c.execute('INSERT OR IGNORE INTO usage_refunds VALUES(?,?,?)',(usage_id,amount,now()))
+    if inserted.rowcount==1:restore_usage(c,usage_id,amount)

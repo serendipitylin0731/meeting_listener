@@ -1,6 +1,10 @@
 """Versioned, server-owned prices. Historical orders always keep their snapshots."""
 import os
 
+LEGACY_TOKEN_UNIT=34200
+
+def token_quota(plan):return plan.get('tokens',plan.get('requests',0)*LEGACY_TOKEN_UNIT)
+
 PERPETUAL_EXPIRY='9999-12-31T23:59:59+00:00'
 LEGACY_PLANS={
  'starter':{'name':'轻量包','price':990,'minutes':60,'requests':50,'days':365},
@@ -11,21 +15,21 @@ LEGACY_PLANS={
  'year':{'name':'个人年卡','price':29900,'minutes':300,'requests':200,'days':365,'months':12},
 }
 TIERS={
- 'lite':{'name':'轻享订阅','minutes':120,'requests':30,'prices':{1:1990,6:10900,12:19900}},
- 'standard':{'name':'标准订阅','minutes':360,'requests':100,'prices':{1:4990,6:26900,12:49900}},
- 'pro':{'name':'专业订阅','minutes':900,'requests':180,'prices':{1:9990,6:53900,12:99900}},
+ 'lite':{'name':'轻享订阅','minutes':120,'tokens':160000,'ai_multiplier':1,'prices':{1:1990,6:10900,12:19900}},
+ 'standard':{'name':'标准订阅','minutes':360,'tokens':640000,'ai_multiplier':4,'prices':{1:4990,6:26900,12:49900}},
+ 'pro':{'name':'专业订阅','minutes':900,'tokens':1600000,'ai_multiplier':10,'prices':{1:9990,6:53900,12:99900}},
 }
 PLANS={}
 for tier,p in TIERS.items():
     for months,price in p['prices'].items():
-        PLANS[f'sub_{tier}_{months}']={'name':p['name'],'kind':'subscription','tier':tier,'price':price,'minutes':p['minutes'],'requests':p['requests'],'months':months}
+        PLANS[f'sub_{tier}_{months}']={'name':p['name'],'kind':'subscription','tier':tier,'price':price,'minutes':p['minutes'],'tokens':p['tokens'],'ai_multiplier':p['ai_multiplier'],'months':months}
 PLANS.update({
- 'pack_small':{'name':'轻量额度包','kind':'package','price':990,'minutes':60,'requests':20,'permanent':True},
- 'pack_medium':{'name':'标准额度包','kind':'package','price':2990,'minutes':240,'requests':60,'permanent':True},
- 'pack_large':{'name':'专业额度包','kind':'package','price':7990,'minutes':720,'requests':160,'permanent':True},
+ 'pack_small':{'name':'轻量额度包','kind':'package','price':990,'minutes':60,'tokens':50000,'ai_multiplier':1,'permanent':True},
+ 'pack_medium':{'name':'标准额度包','kind':'package','price':2990,'minutes':240,'tokens':200000,'ai_multiplier':4,'permanent':True},
+ 'pack_large':{'name':'专业额度包','kind':'package','price':7990,'minutes':720,'tokens':600000,'ai_multiplier':12,'permanent':True},
 })
 if os.getenv('ENABLE_TEST_PLAN','').strip().lower() in ('1','true','yes'):
-    PLANS={'test99':{'name':'临时支付测试包','kind':'package','price':99,'minutes':5,'requests':5,'permanent':True},**PLANS}
+    PLANS={'test99':{'name':'临时支付测试包','kind':'package','price':99,'minutes':5,'tokens':171000,'permanent':True},**PLANS}
 
 def order_plan(order):
     import json

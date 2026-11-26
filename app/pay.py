@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from .core import uid, now
 
-from .catalog import PLANS, PERPETUAL_EXPIRY, order_plan
+from .catalog import PLANS, PERPETUAL_EXPIRY, order_plan, token_quota
 PRODUCTION_GATEWAY='https://openapi.alipay.com/gateway.do'
 SANDBOX_GATEWAY='https://openapi-sandbox.dl.alipaydev.com/gateway.do'
 
@@ -106,7 +106,7 @@ def apply_verified_trade(c,p,source):
         permanent=bool(plan.get('permanent'))
         until=PERPETUAL_EXPIRY if permanent else (datetime.now(timezone.utc)+timedelta(days=plan.get('days',365))).isoformat()
         c.execute("UPDATE orders SET status='paid',trade_no=?,paid_at=?,billing_kind='package' WHERE id=? AND status='pending'",(p['trade_no'],stamp,order['id']))
-        c.execute('INSERT INTO entitlements(id,user_id,order_id,plan,minutes,requests,expires,created,kind,permanent) VALUES(?,?,?,?,?,?,?,?,?,?)',(uid(),order['user_id'],order['id'],order['plan'],plan['minutes'],plan['requests'],until,stamp,'package',int(permanent)))
+        c.execute('INSERT INTO entitlements(id,user_id,order_id,plan,minutes,requests,expires,created,kind,permanent,tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(uid(),order['user_id'],order['id'],order['plan'],plan['minutes'],plan.get('requests',0),until,stamp,'package',int(permanent),token_quota(plan)))
     return True
 
 def apply_notification(c,p):

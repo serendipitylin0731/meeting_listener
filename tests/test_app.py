@@ -13,6 +13,7 @@ from app.main import app
 from app.db import db
 from app.core import uid, now, expiry
 from app.pay import canonical
+from app.catalog import LEGACY_TOKEN_UNIT as U
 from app import providers
 
 @pytest.fixture
@@ -25,7 +26,7 @@ def register(c,email):
     return r.json()['id']
 
 def grant(userid,minutes=10,requests=10):
-    with db() as c:c.execute('INSERT INTO entitlements(id,user_id,order_id,plan,minutes,requests,expires,created) VALUES(?,?,?,?,?,?,?,?)',(uid(),userid,None,'test',minutes,requests,expiry(30),now()))
+    with db() as c:c.execute('INSERT INTO entitlements(id,user_id,order_id,plan,minutes,requests,expires,created,tokens) VALUES(?,?,?,?,?,?,?,?,?)',(uid(),userid,None,'test',minutes,requests,expiry(30),now(),requests*U))
 
 def test_isolation_and_transcription(client,monkeypatch,tmp_path):
     user=register(client,'one@example.test');grant(user)
@@ -64,7 +65,7 @@ def test_agent_refunds_on_provider_failure_and_summary_edit(client,monkeypatch):
     async def fail(*args,**kwargs):raise RuntimeError('temporary')
     monkeypatch.setattr(providers,'chat',fail)
     assert client.post(f'/api/threads/{tid}/messages',json={'text':'发生了什么'}).status_code==502
-    assert client.get('/api/me').json()['balance']['requests']==9.5
+    assert client.get('/api/me').json()['balance']['tokens']==9.5*U
     assert client.put(f'/api/meetings/{mid}/summary',json={'text':'初版'}).status_code==200
     async def success(*args,**kwargs):return '修改版'
     monkeypatch.setattr(providers,'chat',success)
@@ -92,7 +93,7 @@ def test_signed_payment_idempotent_and_amount_checked(client,monkeypatch,tmp_pat
     params['sign']=sign(params)
     assert client.post('/api/payments/alipay/notify',data=params).text=='success'
     assert client.post('/api/payments/alipay/notify',data=params).text=='success'
-    assert client.get('/api/me').json()['balance']=={'minutes':60,'requests':20}
+    assert client.get('/api/me').json()['balance']=={'minutes':60,'tokens':50000}
     tamper={**params,'total_amount':'9.91'}
     assert client.post('/api/payments/alipay/notify',data=tamper).text=='failure'
     with db() as c: assert c.execute('SELECT COUNT(*) n FROM entitlements WHERE order_id=?',(order['id'],)).fetchone()['n']==1
@@ -125,7 +126,7 @@ def test_summary_extracts_only_sourced_actions(client,monkeypatch):
     assert '```json' not in r.json()['summary']
     tasks=client.get(f'/api/meetings/{mid}').json()['tasks']
     assert len(tasks)==1 and tasks[0]['title']=='整理方案' and tasks[0]['source']==sid[:8]
-    assert client.get('/api/me').json()['balance']['requests']==9
+    assert client.get('/api/me').json()['balance']['tokens']==9*U
 
 def test_query_response_checks_exact_signed_bytes_and_encoding(monkeypatch,tmp_path):
     from app.pay import verify_query_response
@@ -163,7 +164,7 @@ def test_refresh_confirms_only_matching_verified_order_and_is_idempotent(client,
     del bad['seller_id']
     assert client.post(f'/api/orders/{oid}/refresh').json()['status']=='paid'
     assert client.post(f'/api/orders/{oid}/refresh').json()['status']=='paid'
-    assert client.get('/api/me').json()['balance']=={'minutes':60,'requests':20}
+    assert client.get('/api/me').json()['balance']=={'minutes':60,'tokens':50000}
     with db() as c:assert c.execute('SELECT COUNT(*) n FROM entitlements WHERE order_id=?',(oid,)).fetchone()['n']==1
 
 
@@ -288,7 +289,7 @@ def test_transcription_automatically_summarizes_or_refunds_ai_credit(client,monk
     assert meeting['summary_state']==('failed' if summary_fails else 'done')
     assert meeting['segments'][0]['text']=='会议确定下一步'
     assert bool(meeting['summary']) is (not summary_fails)
-    assert client.get('/api/me').json()['balance']=={'minutes':2,'requests':1.5 if summary_fails else 1}
+    assert client.get('/api/me').json()['balance']=={'minutes':2,'tokens':(1.5 if summary_fails else 1)*U}
 
 
 def test_long_transcript_summary_processes_all_segments_and_charges_per_call(client,monkeypatch):
@@ -311,7 +312,7 @@ def test_long_transcript_summary_processes_all_segments_and_charges_per_call(cli
     assert len(calls)==before['summary_units']
     inputs='\n'.join(call[-1]['content'] for call in calls)
     assert all(sid[:8] in inputs for sid in ids)
-    assert client.get('/api/me').json()['balance']['requests']==15-before['summary_units']
+    assert client.get('/api/me').json()['balance']['tokens']==(15-before['summary_units'])*U
 
 
 def test_long_summary_failure_refunds_half_reserved_units(client,monkeypatch):
@@ -327,7 +328,7 @@ def test_long_summary_failure_refunds_half_reserved_units(client,monkeypatch):
     monkeypatch.setattr(providers,'chat',fail)
     assert client.get(f'/api/meetings/{mid}').json()['summary_units']>1
     assert client.post(f'/api/meetings/{mid}/summary').status_code==502
-    assert client.get('/api/me').json()['balance']['requests']==15-client.get(f'/api/meetings/{mid}').json()['summary_units']/2
+    assert client.get('/api/me').json()['balance']['tokens']==(15-client.get(f'/api/meetings/{mid}').json()['summary_units']/2)*U
 
 
 def test_failed_transcription_refunds_exactly_half_and_records_usage(client,monkeypatch,tmp_path):
@@ -368,7 +369,7 @@ def test_temporary_test_plan_is_opt_in_and_paid_order_survives_disable(client,mo
     enabled={**clean,'ENABLE_TEST_PLAN':'true'}
     assert json.loads(subprocess.check_output([sys.executable,'-c',code],env=clean,text=True)) is None
     plan=json.loads(subprocess.check_output([sys.executable,'-c',code],env=enabled,text=True))
-    assert (plan['price'],plan['minutes'],plan['requests'],plan['permanent'])==(99,5,5,True)
+    assert (plan['price'],plan['minutes'],plan['tokens'],plan['permanent'])==(99,5,171000,True)
     userid=register(client,'test99-'+uuid.uuid4().hex[:8]+'@example.test')
     private=rsa.generate_private_key(public_exponent=65537,key_size=2048)
     priv=tmp_path/'test99-private.pem';pub=tmp_path/'test99-public.pem'
@@ -387,5 +388,5 @@ def test_temporary_test_plan_is_opt_in_and_paid_order_survives_disable(client,mo
     params['sign']=base64.b64encode(private.sign(canonical(params,True).encode(),padding.PKCS1v15(),hashes.SHA256())).decode()
     assert client.post('/api/payments/alipay/notify',data=params).text=='success'
     assert client.post('/api/payments/alipay/notify',data=params).text=='success'
-    assert client.get('/api/me').json()['balance']=={'minutes':5,'requests':5}
+    assert client.get('/api/me').json()['balance']=={'minutes':5,'tokens':171000}
     with db() as c: assert c.execute('SELECT COUNT(*) n FROM entitlements WHERE order_id=?',(order['id'],)).fetchone()['n']==1
