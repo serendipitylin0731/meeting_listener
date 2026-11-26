@@ -71,4 +71,22 @@ def init():
             c.execute("UPDATE orders SET billing_kind='subscription' WHERE plan IN ('month','team','year')")
         for field in ('subscription_start','subscription_end'):
             if field not in order_fields: c.execute(f'ALTER TABLE orders ADD COLUMN {field} TEXT')
+        c.executescript("""
+        CREATE TABLE IF NOT EXISTS recordings(id TEXT PRIMARY KEY,meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,title TEXT NOT NULL,source_type TEXT NOT NULL,created TEXT NOT NULL,status TEXT NOT NULL DEFAULT '新建',audio_path TEXT,original_path TEXT,duration REAL,error TEXT,live_text TEXT NOT NULL DEFAULT '',transcript_kind TEXT NOT NULL DEFAULT 'none');
+        CREATE TABLE IF NOT EXISTS recording_tags(recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,tag TEXT NOT NULL,PRIMARY KEY(recording_id,tag));
+        CREATE INDEX IF NOT EXISTS recordings_meeting ON recordings(meeting_id);
+        CREATE INDEX IF NOT EXISTS recording_tags_tag ON recording_tags(tag);
+        """)
+        if 'summary_stale' not in {r['name'] for r in c.execute('PRAGMA table_info(meetings)')}:
+            c.execute('ALTER TABLE meetings ADD COLUMN summary_stale INTEGER NOT NULL DEFAULT 0')
+        for table in ('segments','jobs'):
+            if 'recording_id' not in {r['name'] for r in c.execute(f'PRAGMA table_info({table})')}:
+                c.execute(f'ALTER TABLE {table} ADD COLUMN recording_id TEXT REFERENCES recordings(id) ON DELETE CASCADE')
+        # Stable legacy IDs preserve old signed audio URLs and original PCM paths.
+        for m in c.execute("SELECT * FROM meetings WHERE audio_path IS NOT NULL OR status='录音中' OR EXISTS (SELECT 1 FROM segments s WHERE s.meeting_id=meetings.id AND s.recording_id IS NULL)").fetchall():
+            if c.execute('SELECT 1 FROM recordings WHERE meeting_id=?',(m['id'],)).fetchone():continue
+            has_segments=bool(c.execute('SELECT 1 FROM segments WHERE meeting_id=?',(m['id'],)).fetchone())
+            c.execute('INSERT INTO recordings(id,meeting_id,title,source_type,created,status,audio_path,original_path,duration,error,transcript_kind) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(m['id'],m['id'],m['title'],'live' if (m['original_path'] or '').endswith('.pcm') else 'upload',m['created'],m['status'],m['audio_path'],m['original_path'],m['duration'],m['error'],'final' if has_segments else 'none'))
+            c.execute('UPDATE segments SET recording_id=? WHERE meeting_id=? AND recording_id IS NULL',(m['id'],m['id']))
+            c.execute('UPDATE jobs SET recording_id=? WHERE meeting_id=? AND recording_id IS NULL',(m['id'],m['id']))
         c.execute('CREATE UNIQUE INDEX IF NOT EXISTS orders_trade_no_unique ON orders(trade_no) WHERE trade_no IS NOT NULL')

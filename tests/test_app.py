@@ -117,7 +117,7 @@ def test_annual_month_boundaries_and_entitlement_snapshot(client):
 def test_summary_extracts_only_sourced_actions(client,monkeypatch):
     userid=register(client,'summary@example.test');grant(userid)
     wid=client.get('/api/workspaces').json()[0]['id'];mid=client.post(f'/api/workspaces/{wid}/meetings',json={'title':'整理'}).json()['id'];sid=uid()
-    with db() as c:c.execute('INSERT INTO segments VALUES(?,?,?,?,?,?,?)',(sid,mid,1000,5000,'发言人 1','请张三整理方案','请张三整理方案'))
+    with db() as c:c.execute('INSERT INTO segments(id,meeting_id,start_ms,end_ms,speaker,text,original) VALUES(?,?,?,?,?,?,?)',(sid,mid,1000,5000,'发言人 1','请张三整理方案','请张三整理方案'))
     async def reply(*args,**kwargs):
         return '## 纪要\n整理方案 ['+sid[:8]+' 1秒]\n```json\n{"tasks":[{"title":"整理方案","owner":"张三","source":"'+sid[:8]+'"},{"title":"无依据","source":"badc0ffe"}]}\n```'
     monkeypatch.setattr(providers,'chat',reply)
@@ -297,7 +297,7 @@ def test_long_transcript_summary_processes_all_segments_and_charges_per_call(cli
     wid=client.get('/api/workspaces').json()[0]['id'];mid=client.post(f'/api/workspaces/{wid}/meetings',json={'title':'长会议'}).json()['id']
     ids=[uid(),uid()]
     with db() as c:
-        for n,sid in enumerate(ids):c.execute('INSERT INTO segments VALUES(?,?,?,?,?,?,?)',(sid,mid,n*1000,(n+1)*1000,'发言人',('甲' if n==0 else '乙')*4000,('甲' if n==0 else '乙')*4000))
+        for n,sid in enumerate(ids):c.execute('INSERT INTO segments(id,meeting_id,start_ms,end_ms,speaker,text,original) VALUES(?,?,?,?,?,?,?)',(sid,mid,n*1000,(n+1)*1000,'发言人',('甲' if n==0 else '乙')*4000,('甲' if n==0 else '乙')*4000))
     calls=[]
     async def chat(messages,max_tokens=1500):
         calls.append(messages)
@@ -318,7 +318,7 @@ def test_long_summary_failure_refunds_half_reserved_units(client,monkeypatch):
     import uuid
     userid=register(client,'longfail-'+uuid.uuid4().hex[:8]+'@example.test');grant(userid,minutes=3,requests=15)
     wid=client.get('/api/workspaces').json()[0]['id'];mid=client.post(f'/api/workspaces/{wid}/meetings',json={'title':'长会议失败'}).json()['id']
-    with db() as c:c.execute('INSERT INTO segments VALUES(?,?,?,?,?,?,?)',(uid(),mid,0,1000,'发言人','甲'*8000,'甲'*8000))
+    with db() as c:c.execute('INSERT INTO segments(id,meeting_id,start_ms,end_ms,speaker,text,original) VALUES(?,?,?,?,?,?,?)',(uid(),mid,0,1000,'发言人','甲'*8000,'甲'*8000))
     calls=[]
     async def fail(messages,max_tokens=1500):
         calls.append(1)

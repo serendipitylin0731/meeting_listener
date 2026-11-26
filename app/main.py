@@ -13,9 +13,11 @@ from .pay import PLANS, enabled, payment_url, apply_notification, sandbox_mode, 
 from . import providers
 from .media import media_binary
 from .summaries import summary_plan, generate_summary_text
+from .records import router as records_router, own_recording, recording_list, meeting_segments, sync_meeting, mark_changed, ensure_idle
 
 app=FastAPI(title='EvidenceFlow',docs_url=None,redoc_url=None)
 init()
+app.include_router(records_router)
 logger=logging.getLogger('evidenceflow')
 AUDIO=DATA/'audio'; AUDIO.mkdir(exist_ok=True)
 ORIGINAL=DATA/'original'; ORIGINAL.mkdir(exist_ok=True)
@@ -115,7 +117,7 @@ def delete_workspace(wid:str,u=Depends(user)):
         own_workspace(c,wid,u['id'])
         if c.execute("SELECT 1 FROM meetings WHERE workspace_id=? AND status IN ('处理中','录音中') LIMIT 1",(wid,)).fetchone(): raise HTTPException(409,'工作区有会议正在录音或转写')
         if c.execute("SELECT 1 FROM jobs j JOIN meetings m ON m.id=j.meeting_id WHERE m.workspace_id=? AND j.summary_state='queued' LIMIT 1",(wid,)).fetchone(): raise HTTPException(409,'工作区有会议纪要正在生成')
-        records=rows(c.execute('SELECT audio_path,original_path FROM meetings WHERE workspace_id=?',(wid,)));c.execute('DELETE FROM workspaces WHERE id=?',(wid,))
+        records=rows(c.execute('SELECT r.audio_path,r.original_path FROM recordings r JOIN meetings m ON m.id=r.meeting_id WHERE m.workspace_id=?',(wid,)));c.execute('DELETE FROM workspaces WHERE id=?',(wid,))
     for item in records:
         if item['audio_path']: (AUDIO/item['audio_path']).unlink(missing_ok=True)
         if item['original_path']: (ORIGINAL/item['original_path']).unlink(missing_ok=True)
@@ -134,26 +136,36 @@ def create_meeting(wid:str,d:Meeting,u=Depends(user)):
 @app.get('/api/meetings/{mid}')
 def meeting(mid:str,u=Depends(user)):
     with db() as c:
-        m=dict(own_meeting(c,mid,u['id']));m['segments']=rows(c.execute('SELECT id,start_ms,end_ms,speaker,text FROM segments WHERE meeting_id=? ORDER BY start_ms',(mid,)));m['tasks']=rows(c.execute('SELECT * FROM tasks WHERE meeting_id=?',(mid,)));m['has_audio']=bool(m.pop('audio_path'));m.pop('original_path',None)
-        job=c.execute('SELECT summary_state FROM jobs WHERE meeting_id=? ORDER BY rowid DESC LIMIT 1',(mid,)).fetchone()
-        m['summary_state']=job['summary_state'] if job else 'none'
-        try: m['summary_units']=summary_plan(m['segments'])[1] if m['segments'] else 0
-        except HTTPException: m['summary_units']=None
+        m=dict(own_meeting(c,mid,u['id']));m['segments']=meeting_segments(c,mid);m['recordings']=recording_list(c,mid);m['tasks']=rows(c.execute('SELECT * FROM tasks WHERE meeting_id=?',(mid,)));m['has_audio']=any(r['has_audio'] for r in m['recordings']);m.pop('audio_path',None);m.pop('original_path',None)
+        m['summary_state']='queued' if c.execute("SELECT 1 FROM jobs WHERE meeting_id=? AND summary_state='queued'",(mid,)).fetchone() else 'none'
+        if m['summary_state']=='none':
+            job=c.execute('SELECT summary_state FROM jobs WHERE meeting_id=? ORDER BY rowid DESC LIMIT 1',(mid,)).fetchone();m['summary_state']=job['summary_state'] if job else 'none'
+        try:m['summary_units']=summary_plan(m['segments'])[1] if m['segments'] else 0
+        except HTTPException:m['summary_units']=None
         return m
+
 @app.delete('/api/meetings/{mid}')
 def delete_meeting(mid:str,u=Depends(user)):
     with db() as c:
-        m=own_meeting(c,mid,u['id']);
-        if m['status'] in ('处理中','录音中') or c.execute("SELECT 1 FROM jobs WHERE meeting_id=? AND summary_state='queued'",(mid,)).fetchone(): raise HTTPException(409,'会议正在处理中')
-        path=m['audio_path'];original=m['original_path'];c.execute('DELETE FROM meetings WHERE id=?',(mid,))
-    if path:(AUDIO/path).unlink(missing_ok=True)
-    if original:(ORIGINAL/original).unlink(missing_ok=True)
+        c.execute('BEGIN IMMEDIATE');own_meeting(c,mid,u['id']);ensure_idle(c,mid)
+        files=rows(c.execute('SELECT audio_path,original_path FROM recordings WHERE meeting_id=?',(mid,)))
+        c.execute('DELETE FROM threads WHERE meeting_id=?',(mid,));c.execute('DELETE FROM meetings WHERE id=?',(mid,))
+    for r in files:
+        if r['audio_path']:(AUDIO/r['audio_path']).unlink(missing_ok=True)
+        if r['original_path']:(ORIGINAL/r['original_path']).unlink(missing_ok=True)
     return {'ok':True}
+@app.get('/api/recordings/{rid}/audio')
+def recording_audio(rid:str,u=Depends(user)):
+    with db() as c:r=own_recording(c,rid,u['id']);path=r['audio_path']
+    if not path or not (AUDIO/path).is_file():raise HTTPException(404,'录音不存在')
+    return FileResponse(AUDIO/path,media_type='audio/mpeg',filename='recording.mp3',content_disposition_type='inline')
+
 @app.get('/api/meetings/{mid}/audio')
 def audio(mid:str,u=Depends(user)):
-    with db() as c: m=own_meeting(c,mid,u['id']); path=m['audio_path']
-    if not path or not (AUDIO/path).is_file(): raise HTTPException(404,'录音不存在')
-    return FileResponse(AUDIO/path,media_type='audio/mpeg',filename='meeting.mp3',content_disposition_type='inline')
+    with db() as c:
+        own_meeting(c,mid,u['id']);r=c.execute('SELECT id FROM recordings WHERE meeting_id=? AND audio_path IS NOT NULL ORDER BY created,id LIMIT 1',(mid,)).fetchone()
+    if not r:raise HTTPException(404,'录音不存在')
+    return recording_audio(r['id'],u)
 
 media_slots=asyncio.Semaphore(2)
 async def run_media(args,timeout):
@@ -164,34 +176,46 @@ async def run_media(args,timeout):
             process.kill();await process.wait();raise HTTPException(408,'音频处理超时')
         return process.returncode,output.decode(errors='replace')
 
-@app.post('/api/meetings/{mid}/audio')
-async def upload(mid:str,file:UploadFile=File(...),u=Depends(user)):
-    with db() as c:
-        m=own_meeting(c,mid,u['id'])
-        if m['audio_path'] or m['status'] in ('处理中','录音中'): raise HTTPException(409,'该会议已有音频或正在处理')
-    source=ORIGINAL/(uid()+'.upload'); target=AUDIO/(uid()+'.mp3'); size=0; retained=False
+async def upload_file(mid,file,u,legacy=False):
+    with db() as c:own_meeting(c,mid,u['id'])
+    source=ORIGINAL/(uid()+'.upload');target=AUDIO/(uid()+'.mp3');size=0;retained=False
     try:
         with source.open('wb') as out:
             while chunk:=await file.read(1024*1024):
                 size+=len(chunk)
-                if size>100*1024*1024: raise HTTPException(413,'文件不能超过 100 MB')
+                if size>100*1024*1024:raise HTTPException(413,'文件不能超过 100 MB')
                 out.write(chunk)
         _,probe=await run_media([media_binary('ffprobe'),'-v','error','-protocol_whitelist','file,pipe','-format_whitelist','wav,mp3,ogg,matroska,mov,flac','-show_entries','format=duration','-of','default=noprint_wrappers=1:nokey=1',str(source)],20)
-        try: duration=float(probe.strip())
-        except ValueError: raise HTTPException(400,'无法读取音频文件，请上传有效音频')
-        if not math.isfinite(duration) or duration<=0 or duration>7200: raise HTTPException(400,'音频时长应大于 0 且不超过 2 小时')
+        try:duration=float(probe.strip())
+        except ValueError:raise HTTPException(400,'无法读取音频文件，请上传有效音频')
+        if not math.isfinite(duration) or duration<=0 or duration>7200:raise HTTPException(400,'每条音频应大于 0 且不超过 2 小时')
         code,_=await run_media([media_binary('ffmpeg'),'-v','error','-nostdin','-protocol_whitelist','file,pipe','-format_whitelist','wav,mp3,ogg,matroska,mov,flac','-i',str(source),'-vn','-ac','1','-ar','16000','-codec:a','libmp3lame','-b:a','32k',str(target)],300)
-        if code: raise HTTPException(400,'音频格式转换失败')
+        if code:raise HTTPException(400,'音频格式转换失败')
         with db() as c:
-            c.execute('BEGIN IMMEDIATE');m=own_meeting(c,mid,u['id'])
-            if m['audio_path'] or m['status'] in ('处理中','录音中'): raise HTTPException(409,'该会议已有音频或正在处理')
-            c.execute("UPDATE meetings SET audio_path=?,original_path=?,duration=?,status='待转写' WHERE id=?",(target.name,source.name,duration,mid))
+            c.execute('BEGIN IMMEDIATE');own_meeting(c,mid,u['id'])
+            rid=mid if legacy and not c.execute('SELECT 1 FROM recordings WHERE id=?',(mid,)).fetchone() else uid()
+            title=(file.filename or '上传录音').replace('\\','/').rsplit('/',1)[-1][:200]
+            c.execute("INSERT INTO recordings(id,meeting_id,title,source_type,created,status,audio_path,original_path,duration) VALUES(?,?,?,?,?,'待转写',?,?,?)",(rid,mid,title,'upload',now(),target.name,source.name,duration));mark_changed(c,mid)
         retained=True
-        return {'duration':duration,'estimated_minutes':math.ceil(duration/60)}
-    except Exception:
-        target.unlink(missing_ok=True); raise
+        return {'id':rid,'duration':duration,'estimated_minutes':math.ceil(duration/60)}
     finally:
-        if not retained: source.unlink(missing_ok=True)
+        await file.close()
+        if not retained:source.unlink(missing_ok=True);target.unlink(missing_ok=True)
+
+@app.post('/api/meetings/{mid}/recordings')
+async def upload_recording(mid:str,file:UploadFile=File(...),u=Depends(user)):return await upload_file(mid,file,u)
+
+@app.post('/api/meetings/{mid}/audio')
+async def upload(mid:str,file:UploadFile=File(...),u=Depends(user)):return await upload_file(mid,file,u,legacy=True)
+
+@app.delete('/api/recordings/{rid}')
+def remove_recording(rid:str,u=Depends(user)):
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE');r=dict(own_recording(c,rid,u['id']));ensure_idle(c,r['meeting_id'])
+        c.execute('DELETE FROM recordings WHERE id=?',(rid,));mark_changed(c,r['meeting_id'])
+    if r['audio_path']:(AUDIO/r['audio_path']).unlink(missing_ok=True)
+    if r['original_path']:(ORIGINAL/r['original_path']).unlink(missing_ok=True)
+    return {'ok':True}
 
 def audio_signature(mid,deadline):
     key=os.getenv('DOUBAO_VOICE_API','').strip().encode()
@@ -201,53 +225,48 @@ def audio_signature(mid,deadline):
 def asr_audio(mid:str,expires:int,signature:str):
     if not os.getenv('DOUBAO_VOICE_API','').strip() or expires<int(time.time()) or not hmac.compare_digest(signature,audio_signature(mid,expires)): raise HTTPException(403,'链接已失效')
     with db() as c:
-        m=c.execute('SELECT audio_path FROM meetings WHERE id=?',(mid,)).fetchone()
+        m=c.execute('SELECT audio_path FROM recordings WHERE id=?',(mid,)).fetchone()
     if not m or not m['audio_path'] or not (AUDIO/m['audio_path']).is_file(): raise HTTPException(404,'音频不存在')
     return FileResponse(AUDIO/m['audio_path'],media_type='audio/mpeg')
 
 async def run_job(jobid):
     with db() as c:
         job=c.execute('SELECT * FROM jobs WHERE id=?',(jobid,)).fetchone()
-        if not job or job['status']!='submitted': return
-        mid=job['meeting_id']; m=c.execute('SELECT * FROM meetings WHERE id=?',(mid,)).fetchone()
+        if not job or job['status']!='submitted':return
+        mid=job['meeting_id'];rid=job['recording_id'];record=c.execute('SELECT * FROM recordings WHERE id=?',(rid,)).fetchone()
+        if not record:return
     missing=0
     while True:
         try:
             result=await providers.query_asr(jobid)
-            if result is None:
-                await asyncio.sleep(10); continue
-            utterances=result.get('utterances') or ([{'text':result.get('text',''),'start_time':0,'end_time':int(m['duration']*1000)}] if result.get('text') else [])
-            if not utterances: raise RuntimeError('未识别到有效语音')
+            if result is None:await asyncio.sleep(10);continue
+            utterances=result.get('utterances') or ([{'text':result.get('text',''),'start_time':0,'end_time':int((record['duration'] or 0)*1000)}] if result.get('text') else [])
+            if not utterances:raise RuntimeError('未识别到有效语音')
             with db() as c:
-                c.execute('BEGIN IMMEDIATE')
-                current=c.execute('SELECT status FROM jobs WHERE id=?',(jobid,)).fetchone()
-                if not current or current['status']!='submitted': return
+                c.execute('BEGIN IMMEDIATE');current=c.execute('SELECT status FROM jobs WHERE id=?',(jobid,)).fetchone()
+                if not current or current['status']!='submitted':return
+                c.execute('DELETE FROM segments WHERE recording_id=?',(rid,))
                 for item in utterances:
-                    speaker=item.get('additions',{}).get('speaker')
-                    name='发言人 '+str(speaker) if speaker is not None else '未识别发言人'
-                    c.execute('INSERT INTO segments VALUES(?,?,?,?,?,?,?)',(uid(),mid,int(item.get('start_time',0)),int(item.get('end_time',0)),name,item.get('text',''),item.get('text','')))
+                    speaker=item.get('additions',{}).get('speaker');name='发言人 '+str(speaker) if speaker is not None else '未识别发言人'
+                    c.execute('INSERT INTO segments(id,meeting_id,recording_id,start_ms,end_ms,speaker,text,original) VALUES(?,?,?,?,?,?,?,?)',(uid(),mid,rid,int(item.get('start_time',0)),int(item.get('end_time',0)),name,item.get('text',''),item.get('text','')))
+                c.execute("UPDATE recordings SET status='已转写',transcript_kind='final',error=NULL WHERE id=?",(rid,));c.execute("UPDATE jobs SET status='done' WHERE id=?",(jobid,));mark_changed(c,mid)
                 try:
-                    if not os.getenv('DEEPSEEK_API','').strip(): raise HTTPException(503,'AI 服务尚未配置')
-                    segs=rows(c.execute('SELECT id,start_ms,speaker,text FROM segments WHERE meeting_id=? ORDER BY start_ms',(mid,)))
-                    _,units=summary_plan(segs)
-                    summary_usage=charge(c,job['user_id'],'requests',units,'自动生成会议纪要')
-                    summary_state='queued';error=None
+                    if c.execute("SELECT 1 FROM recordings WHERE meeting_id=? AND status IN ('录音中','处理中','待转写')",(mid,)).fetchone() or c.execute("SELECT 1 FROM jobs WHERE meeting_id=? AND summary_state='queued'",(mid,)).fetchone():raise HTTPException(409,'还有录音待转写或纪要正在生成，可稍后统一整理')
+                    if not os.getenv('DEEPSEEK_API','').strip():raise HTTPException(503,'AI 服务尚未配置')
+                    _,units=summary_plan(meeting_segments(c,mid));summary_usage=charge(c,job['user_id'],'requests',units,'自动生成会议纪要');summary_state='queued';error=None
                 except HTTPException as exc:
-                    if exc.status_code not in (400,402,503): raise
-                    summary_usage=None;summary_state='unavailable';error='转写已完成；'+str(exc.detail)+'，未自动生成纪要。'
-                c.execute("UPDATE meetings SET status='已转写',error=? WHERE id=?",(error,mid))
-                c.execute("UPDATE jobs SET status='done',summary_state=?,summary_usage_id=? WHERE id=?",(summary_state,summary_usage,jobid))
-            if summary_state=='queued': asyncio.create_task(run_auto_summary(jobid))
+                    if exc.status_code not in (400,402,409,503):raise
+                    summary_usage=None;summary_state='unavailable';error='转写已完成；'+str(exc.detail)
+                c.execute('UPDATE meetings SET error=? WHERE id=?',(error,mid));c.execute('UPDATE jobs SET summary_state=?,summary_usage_id=? WHERE id=?',(summary_state,summary_usage,jobid));sync_meeting(c,mid)
+            if summary_state=='queued':asyncio.create_task(run_auto_summary(jobid))
             return
-        except (ConnectionError,TimeoutError, __import__('httpx').RequestError):
-            await asyncio.sleep(30)
+        except (ConnectionError,TimeoutError,__import__('httpx').RequestError):await asyncio.sleep(30)
         except Exception as e:
-            if '45000092' in str(e) and missing<9:
-                missing+=1; await asyncio.sleep(10); continue
+            if '45000092' in str(e) and missing<9:missing+=1;await asyncio.sleep(10);continue
             with db() as c:
-                c.execute('BEGIN IMMEDIATE'); current=c.execute('SELECT status FROM jobs WHERE id=?',(jobid,)).fetchone()
+                c.execute('BEGIN IMMEDIATE');current=c.execute('SELECT status FROM jobs WHERE id=?',(jobid,)).fetchone()
                 if current and current['status']=='submitted':
-                    refund(c,job['usage_id']);c.execute("UPDATE meetings SET status='转写失败',error=? WHERE id=?",(str(e)[:500],mid));c.execute("UPDATE jobs SET status='failed' WHERE id=?",(jobid,))
+                    refund(c,job['usage_id']);c.execute("UPDATE recordings SET status='转写失败',error=? WHERE id=?",(str(e)[:500],rid));c.execute("UPDATE jobs SET status='failed' WHERE id=?",(jobid,));sync_meeting(c,mid)
             return
 
 @app.on_event('startup')
@@ -258,50 +277,54 @@ async def resume_jobs():
         c.execute("UPDATE jobs SET status='submitted' WHERE status='submitting'")
         pending=rows(c.execute("SELECT id FROM jobs WHERE status='submitted'"))
         summaries=rows(c.execute("SELECT id FROM jobs WHERE status='done' AND summary_state='queued'"))
-        recordings=rows(c.execute("SELECT id FROM meetings WHERE status='录音中'"))
+        recordings=rows(c.execute("SELECT id,meeting_id FROM recordings WHERE status='录音中'"))
     for job in pending: asyncio.create_task(run_job(job['id']))
     for job in summaries: asyncio.create_task(run_auto_summary(job['id']))
     for recording in recordings:
-        mid=recording['id']; raw=ORIGINAL/(mid+'.pcm')
+        rid=recording['id'];mid=recording['meeting_id'];raw=ORIGINAL/(rid+'.pcm')
         if not raw.exists() or raw.stat().st_size==0:
-            with db() as c:c.execute("UPDATE meetings SET status='新建' WHERE id=?",(mid,))
+            with db() as c:c.execute("UPDATE recordings SET status='新建' WHERE id=?",(rid,));sync_meeting(c,mid)
             continue
         target=AUDIO/(uid()+'.mp3')
         try:
             proc=await asyncio.create_subprocess_exec(media_binary('ffmpeg'),'-v','error','-nostdin','-f','s16le','-ar','16000','-ac','1','-i',str(raw),'-codec:a','libmp3lame','-b:a','32k',str(target),stderr=asyncio.subprocess.DEVNULL)
             if await proc.wait()!=0: raise RuntimeError('音频转换失败')
-            with db() as c:c.execute("UPDATE meetings SET status='待转写',audio_path=?,original_path=?,duration=? WHERE id=?",(target.name,raw.name,raw.stat().st_size/32000,mid))
+            with db() as c:c.execute("UPDATE recordings SET status='待转写',audio_path=?,original_path=?,duration=? WHERE id=?",(target.name,raw.name,raw.stat().st_size/32000,rid));mark_changed(c,mid)
         except Exception:
-            with db() as c:c.execute("UPDATE meetings SET status='录音保存失败',error=? WHERE id=?",('已保留原始录音，请联系管理员恢复',mid))
+            with db() as c:c.execute("UPDATE recordings SET status='录音保存失败',error=? WHERE id=?",('已保留原始录音，请联系管理员恢复',rid));sync_meeting(c,mid)
     app.state.payment_reconciliation=asyncio.create_task(reconcile_pending_orders())
+
+@app.post('/api/recordings/{rid}/transcribe')
+async def transcribe_recording(rid:str,u=Depends(user)):
+    base=os.getenv('PUBLIC_BASE_URL','').rstrip('/')
+    if not base.startswith('https://'):raise HTTPException(503,'标准版录音识别需要可供火山引擎访问的 PUBLIC_BASE_URL HTTPS 地址')
+    if not os.getenv('DOUBAO_VOICE_API','').strip():raise HTTPException(503,'录音识别服务尚未配置')
+    task=str(uuid.uuid4());deadline=int(time.time())+4*3600
+    url=f'{base}/api/asr-audio/{rid}?expires={deadline}&signature={audio_signature(rid,deadline)}'
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE');r=own_recording(c,rid,u['id']);mid=r['meeting_id']
+        if not r['audio_path']:raise HTTPException(400,'请先上传或保存这条录音')
+        if r['status'] in ('处理中','录音中') or r['transcript_kind']=='final':raise HTTPException(409,'录音已转写或正在处理')
+        if c.execute("SELECT 1 FROM jobs WHERE meeting_id=? AND summary_state='queued'",(mid,)).fetchone():raise HTTPException(409,'请等待会议纪要生成完毕')
+        usage=charge(c,u['id'],'minutes',math.ceil(r['duration']/60),'转写：'+r['title']);c.execute("UPDATE recordings SET status='处理中',error=NULL WHERE id=?",(rid,));mark_changed(c,mid)
+        c.execute('INSERT INTO jobs(id,meeting_id,recording_id,user_id,usage_id,status,created) VALUES(?,?,?,?,?,?,?)',(task,mid,rid,u['id'],usage,'submitting',now()))
+    try:await providers.submit_asr(task,url)
+    except __import__('httpx').RequestError:
+        with db() as c:c.execute("UPDATE jobs SET status='submitted' WHERE id=?",(task,))
+        asyncio.create_task(run_job(task));return {'ok':True,'message':'提交结果暂不确定，正在核查原任务'}
+    except Exception as e:
+        with db() as c:
+            refund(c,usage);c.execute("UPDATE recordings SET status='转写失败',error=? WHERE id=?",(str(e)[:500],rid));c.execute("UPDATE jobs SET status='failed' WHERE id=?",(task,));sync_meeting(c,mid)
+        raise HTTPException(502,str(e)[:500])
+    with db() as c:c.execute("UPDATE jobs SET status='submitted' WHERE id=?",(task,))
+    asyncio.create_task(run_job(task));return {'ok':True,'message':'这条录音的转写已提交'}
 
 @app.post('/api/meetings/{mid}/transcribe')
 async def transcribe(mid:str,u=Depends(user)):
-    base=os.getenv('PUBLIC_BASE_URL','').rstrip('/')
-    if not base.startswith('https://'): raise HTTPException(503,'标准版录音识别需要配置可供火山引擎访问的 PUBLIC_BASE_URL HTTPS 网址')
-    if not os.getenv('DOUBAO_VOICE_API','').strip(): raise HTTPException(503,'录音识别服务尚未配置')
-    task=str(uuid.uuid4()); deadline=int(time.time())+4*3600
-    url=f'{base}/api/asr-audio/{mid}?expires={deadline}&signature={audio_signature(mid,deadline)}'
     with db() as c:
-        c.execute('BEGIN IMMEDIATE');m=own_meeting(c,mid,u['id'])
-        if not m['audio_path']: raise HTTPException(400,'请先上传录音')
-        if m['status'] in ('处理中','已转写','已完成'): raise HTTPException(409,'会议已处理或正在处理')
-        usage=charge(c,u['id'],'minutes',math.ceil(m['duration']/60),'转写：'+m['title']);c.execute("UPDATE meetings SET status='处理中',error=NULL WHERE id=?",(mid,))
-        c.execute('INSERT INTO jobs(id,meeting_id,user_id,usage_id,status,created) VALUES(?,?,?,?,?,?)',(task,mid,u['id'],usage,'submitting',now()))
-    try:
-        await providers.submit_asr(task,url)
-    except __import__('httpx').RequestError:
-        # The remote server may have accepted the job before the connection
-        # failed. Query the same task ID instead of refunding and resubmitting.
-        with db() as c: c.execute("UPDATE jobs SET status='submitted' WHERE id=?",(task,))
-        asyncio.create_task(run_job(task))
-        return {'ok':True,'message':'提交结果暂不确定，正在核查转写任务'}
-    except Exception as e:
-        with db() as c: refund(c,usage);c.execute("UPDATE meetings SET status='转写失败',error=? WHERE id=?",(str(e)[:500],mid));c.execute("UPDATE jobs SET status='failed' WHERE id=?",(task,))
-        raise HTTPException(502,str(e)[:500])
-    with db() as c: c.execute("UPDATE jobs SET status='submitted' WHERE id=?",(task,))
-    asyncio.create_task(run_job(task))
-    return {'ok':True,'message':'转写已提交，请稍后刷新查看结果'}
+        own_meeting(c,mid,u['id']);r=c.execute("SELECT id FROM recordings WHERE meeting_id=? AND audio_path IS NOT NULL AND transcript_kind<>'final' AND status<>'处理中' ORDER BY created,id LIMIT 1",(mid,)).fetchone()
+    if not r:raise HTTPException(409,'没有待转写的录音')
+    return await transcribe_recording(r['id'],u)
 
 @app.put('/api/segments/{sid}')
 def edit_segment(sid:str,d:SegmentEdit,u=Depends(user)):
@@ -315,6 +338,8 @@ def edit_segment(sid:str,d:SegmentEdit,u=Depends(user)):
     return {'ok':True}
 
 def store_summary(c,mid,segs,content):
+    fingerprint=lambda xs:[(x['id'],x['text'],x['speaker'],x['start_ms'],x.get('recording_id')) for x in xs]
+    if fingerprint(meeting_segments(c,mid))!=fingerprint(segs):raise HTTPException(409,'会议原文已变化，请重新生成纪要')
     match=re.search(r'```json\s*(\{.*?\})\s*```',content,re.S|re.I)
     extracted=[]
     if match:
@@ -323,7 +348,8 @@ def store_summary(c,mid,segs,content):
             if not isinstance(extracted,list): extracted=[]
             content=(content[:match.start()]+content[match.end():]).strip()
         except (ValueError,TypeError): pass
-    c.execute('UPDATE meetings SET summary=?,status=?,error=NULL WHERE id=?',(content,'已完成',mid))
+    pending=bool(c.execute("SELECT 1 FROM recordings WHERE meeting_id=? AND status IN ('待转写','处理中','录音中')",(mid,)).fetchone())
+    c.execute('UPDATE meetings SET summary=?,summary_stale=?,error=NULL WHERE id=?',(content,int(pending),mid));sync_meeting(c,mid)
     c.execute('INSERT INTO summary_versions VALUES(?,?,?,?)',(uid(),mid,content,now()))
     valid={x['id'][:8] for x in segs}
     for task in extracted[:30]:
@@ -337,7 +363,7 @@ async def run_auto_summary(jobid):
     with db() as c:
         job=c.execute("SELECT * FROM jobs WHERE id=? AND status='done' AND summary_state='queued'",(jobid,)).fetchone()
         if not job: return
-        segs=rows(c.execute('SELECT id,start_ms,speaker,text FROM segments WHERE meeting_id=? ORDER BY start_ms',(job['meeting_id'],)))
+        segs=meeting_segments(c,job['meeting_id'])
     try:
         chunks,_=summary_plan(segs)
         content=await generate_summary_text(chunks)
@@ -363,7 +389,8 @@ async def make_summary(mid:str,u=Depends(user)):
     with db() as c:
         c.execute('BEGIN IMMEDIATE');m=own_meeting(c,mid,u['id'])
         if c.execute("SELECT 1 FROM jobs WHERE meeting_id=? AND summary_state='queued'",(mid,)).fetchone(): raise HTTPException(409,'会议纪要正在自动生成')
-        segs=rows(c.execute('SELECT id,start_ms,speaker,text FROM segments WHERE meeting_id=? ORDER BY start_ms',(mid,)))
+        if c.execute("SELECT 1 FROM recordings WHERE meeting_id=? AND status IN ('录音中','处理中')",(mid,)).fetchone():raise HTTPException(409,'请先结束录音或等待转写完成')
+        segs=meeting_segments(c,mid)
         chunks,units=summary_plan(segs)
         use=charge(c,u['id'],'requests',units,'生成会议纪要')
     try: content=await generate_summary_text(chunks)
@@ -372,7 +399,7 @@ async def make_summary(mid:str,u=Depends(user)):
         raise HTTPException(502,str(e)[:300])
     try:
         with db() as c:
-            own_meeting(c,mid,u['id']);content=store_summary(c,mid,segs,content)
+            c.execute('BEGIN IMMEDIATE');own_meeting(c,mid,u['id']);content=store_summary(c,mid,segs,content)
     except Exception:
         with db() as c: refund(c,use)
         raise
@@ -604,8 +631,15 @@ def index(): return FileResponse('static/index.html')
 
 # PCM chunks are persisted on the server before forwarding to ASR. Each minute
 # is reserved before sending any bytes in that minute to the paid provider.
+@app.websocket('/api/recordings/{rid}/live')
+async def recording_live(ws:__import__('fastapi').WebSocket,rid:str):
+    await live_recording(ws,rid=rid)
+
 @app.websocket('/api/meetings/{mid}/live')
-async def live_recording(ws:__import__('fastapi').WebSocket,mid:str):
+async def legacy_live(ws:__import__('fastapi').WebSocket,mid:str):
+    await live_recording(ws,mid=mid)
+
+async def live_recording(ws,mid=None,rid=None):
     import gzip, struct, websockets
     from urllib.parse import urlparse
     try:
@@ -613,14 +647,18 @@ async def live_recording(ws:__import__('fastapi').WebSocket,mid:str):
         if origin and urlparse(origin).netloc!=allowed: return await ws.close(code=1008)
         u=user(ws)
         with db() as c:
-            c.execute('BEGIN IMMEDIATE');m=own_meeting(c,mid,u['id'])
-            if m['audio_path'] or m['status']=='处理中' or m['status']=='录音中': return await ws.close(code=1008)
-            if balance(c,u['id'])['minutes']<1: return await ws.close(code=1008,reason='转写额度不足')
-            c.execute("UPDATE meetings SET status='录音中' WHERE id=?",(mid,))
+            c.execute('BEGIN IMMEDIATE')
+            if rid:r=own_recording(c,rid,u['id']);mid=r['meeting_id']
+            else:
+                own_meeting(c,mid,u['id']);rid=uid()
+                c.execute('INSERT INTO recordings(id,meeting_id,title,source_type,created) VALUES(?,?,?,?,?)',(rid,mid,'实时录入','live',now()));r=c.execute('SELECT * FROM recordings WHERE id=?',(rid,)).fetchone()
+            if r['audio_path'] or r['status'] in ('录音中','处理中'):return await ws.close(code=1008)
+            if balance(c,u['id'])['minutes']<1:return await ws.close(code=1008,reason='转写额度不足')
+            c.execute("UPDATE recordings SET status='录音中' WHERE id=?",(rid,));mark_changed(c,mid)
         await ws.accept()
     except Exception:
         return await ws.close(code=1008)
-    raw=ORIGINAL/(mid+'.pcm'); target=AUDIO/(uid()+'.mp3'); count=0; reserved=0; usage_ids=[]; recognized={'text':False,'error':False}
+    raw=ORIGINAL/(rid+'.pcm'); target=AUDIO/(uid()+'.mp3'); count=0; reserved=0; usage_ids=[]; recognized={'text':False,'error':False,'content':''}
     def frame(header,body):
         payload=gzip.compress(body);return bytes(header)+struct.pack('>I',len(payload))+payload
     async def send_results(upstream):
@@ -638,7 +676,8 @@ async def live_recording(ws:__import__('fastapi').WebSocket,mid:str):
                 await ws.send_json({'error':'实时语音服务返回错误'});return
             result=response.get('result',{})
             if result.get('text'):
-                recognized['text']=True
+                recognized['text']=True;recognized['content']=result['text']
+                with db() as c:c.execute('UPDATE recordings SET live_text=? WHERE id=?',(result['text'],rid))
                 await ws.send_json({'text':result['text']})
     try:
         key=os.getenv('DOUBAO_STREAM_API','').strip()
@@ -660,7 +699,7 @@ async def live_recording(ws:__import__('fastapi').WebSocket,mid:str):
                     if needed>reserved:
                         try:
                             with db() as c:
-                                c.execute('BEGIN IMMEDIATE');use=charge(c,u['id'],'minutes',1,'实时识别：'+m['title']);usage_ids.append(use)
+                                c.execute('BEGIN IMMEDIATE');use=charge(c,u['id'],'minutes',1,'实时识别：'+r['title']);usage_ids.append(use)
                             reserved+=1
                         except HTTPException:
                             await ws.send_json({'error':'转写额度已用完，正在保存录音'});break
@@ -670,6 +709,7 @@ async def live_recording(ws:__import__('fastapi').WebSocket,mid:str):
             try: await asyncio.wait_for(asyncio.shield(reader),timeout=5)
             except (asyncio.TimeoutError,Exception): reader.cancel()
     except Exception as e:
+        recognized['error']=True
         try: await ws.send_json({'error':str(e)[:180]})
         except Exception: pass
     finally:
@@ -682,13 +722,18 @@ async def live_recording(ws:__import__('fastapi').WebSocket,mid:str):
                 conv=await asyncio.create_subprocess_exec(media_binary('ffmpeg'),'-v','error','-nostdin','-f','s16le','-ar','16000','-ac','1','-i',str(raw),'-codec:a','libmp3lame','-b:a','32k',str(target),stderr=asyncio.subprocess.DEVNULL)
                 success=await conv.wait()==0
                 if success:
-                    with db() as c:c.execute("UPDATE meetings SET status='待转写',audio_path=?,original_path=?,duration=? WHERE id=?",(target.name,raw.name,count/32000,mid))
+                    with db() as c:
+                        c.execute('BEGIN IMMEDIATE')
+                        text=recognized['content']
+                        c.execute("UPDATE recordings SET status=?,audio_path=?,original_path=?,duration=?,live_text=?,transcript_kind=? WHERE id=?",('已录入' if text else '待转写',target.name,raw.name,count/32000,text,'live' if text else 'none',rid))
+                        if text:c.execute('INSERT INTO segments(id,meeting_id,recording_id,start_ms,end_ms,speaker,text,original) VALUES(?,?,?,?,?,?,?,?)',(uid(),mid,rid,0,int(count/32),'实时录入',text,text))
+                        mark_changed(c,mid)
                 else:
-                    with db() as c:c.execute("UPDATE meetings SET status='录音保存失败',error=? WHERE id=?",('录音原始数据已保留，请联系管理员恢复',mid))
+                    with db() as c:c.execute("UPDATE recordings SET status='录音保存失败',error=? WHERE id=?",('录音原始数据已保留，请联系管理员恢复',rid));sync_meeting(c,mid)
             except Exception:
-                with db() as c:c.execute("UPDATE meetings SET status='录音保存失败',error=? WHERE id=?",('录音原始数据已保留，请联系管理员恢复',mid))
+                with db() as c:c.execute("UPDATE recordings SET status='录音保存失败',error=? WHERE id=?",('录音原始数据已保留，请联系管理员恢复',rid));sync_meeting(c,mid)
         else:
             raw.unlink(missing_ok=True)
-            with db() as c:c.execute("UPDATE meetings SET status='新建' WHERE id=? AND status='录音中'",(mid,))
+            with db() as c:c.execute("UPDATE recordings SET status='新建' WHERE id=? AND status='录音中'",(rid,));sync_meeting(c,mid)
         try: await ws.send_json({'finished':True,'seconds':count/32000});await ws.close()
         except Exception: pass

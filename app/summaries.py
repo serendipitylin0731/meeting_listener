@@ -20,7 +20,7 @@ def summary_plan(segments):
     if not segments:raise HTTPException(400,'请先完成转写')
     chunks=[];current=''
     for segment in segments:
-        prefix=f'[{segment["id"][:8]} {segment["start_ms"]//1000}秒 {segment["speaker"]}] '
+        prefix=f'[{segment["id"][:8]} {segment["start_ms"]//1000}秒 {segment.get("recording_title","")[:80]} {segment["speaker"]}] '
         available=CHUNK_BYTES-len(prefix.encode())-1
         if available<100:raise HTTPException(400,'说话人名称过长')
         for piece in split_bytes(segment['text'],available):
