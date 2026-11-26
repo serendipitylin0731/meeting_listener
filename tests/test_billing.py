@@ -70,11 +70,11 @@ def test_permanent_package_survives_subscription_expiry_and_billing_shows_bucket
     with db() as c:
         c.execute('BEGIN IMMEDIATE');oid=purchase(c,u,'pack_small');purchase(c,u,'sub_lite_1')
     b=client.get('/api/billing').json()
-    assert b['balance_breakdown']=={'subscription':{'minutes':120,'tokens':160000},'package':{'minutes':60,'tokens':50000}}
+    assert b['balance_breakdown']=={'subscription':{'minutes':120,'tokens':160000},'package':{'minutes':60,'tokens':80000}}
     ent=next(x for x in b['entitlements'] if x['order_id']==oid)
     assert ent['permanent']==1 and ent['expires'] is None and ent['active']
     freeze(monkeypatch,datetime(2099,1,1,tzinfo=timezone.utc))
-    with db() as c:assert core.balance(c,u)=={'minutes':60,'tokens':50000}
+    with db() as c:assert core.balance(c,u)=={'minutes':60,'tokens':80000}
 
 
 def test_schema_upgrade_preserves_existing_subscription_and_makes_legacy_packs_permanent(monkeypatch,tmp_path):
@@ -104,7 +104,7 @@ def test_catalog_margins_include_half_refunds_fees_and_operating_reserve():
         if key=='test99':continue
         months=p.get('months',1);revenue=Decimal(p['price'])/100
         cost=(minute*p['minutes']+ai*p['tokens'])*months
-        reserve=(Decimal({'lite':2,'standard':3,'pro':5}[p['tier']])*months if p['kind']=='subscription' else Decimal({'pack_small':'.5','pack_medium':'1.5','pack_large':'4'}[key]))
+        reserve=(Decimal({'lite':2,'standard':3,'pro':5,'business':20,'business_plus':80}[p['tier']])*months if p['kind']=='subscription' else Decimal({'pack_small':'.5','pack_medium':'1.5','pack_large':'4','pack_business':'12'}[key]))
         margin=(revenue*Decimal('.92')-cost-reserve)/revenue
         assert margin>Decimal('.14'),(key,margin)
 
@@ -172,8 +172,8 @@ def test_sidebar_quota_is_scoped_and_tracks_net_use_and_expiry(client,monkeypatc
         minutes=core.charge(c,u,'minutes',60,'测试转写');core.refund(c,minutes)
         core.charge(c,u,'tokens',40000,'测试 AI')
     q=client.get('/api/quota').json()
-    assert q['balance']=={'minutes':150,'tokens':170000}
-    assert q['remaining_percent']=={'minutes':83.3,'tokens':81.0}
+    assert q['balance']=={'minutes':150,'tokens':200000}
+    assert q['remaining_percent']=={'minutes':83.3,'tokens':83.3}
     assert q['ai_remaining_percent']=={'subscription':75.0,'package':100.0}
     assert 'orders' not in q and 'usage' not in q
     billing=client.get('/api/billing').json()

@@ -15,7 +15,7 @@ async def metered(func,*args,**kwargs):
     try:return await func(*args,**kwargs),meter['total'] if meter['reported'] else None
     finally:_current.reset(token)
 
-def reserve_ai(c,userid,calls,description):return charge(c,userid,'tokens',MAX_CALL_TOKENS*calls,description)
+def reserve_ai(c,userid,calls,description,actor_id=None):return charge(c,userid,'tokens',MAX_CALL_TOKENS*calls,description,actor_id)
 
 def settle_ai(c,usage_id,actual):
     row=c.execute('SELECT amount FROM usage WHERE id=?',(usage_id,)).fetchone()

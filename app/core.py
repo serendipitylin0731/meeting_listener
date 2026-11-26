@@ -32,17 +32,25 @@ def session(c, user_id):
 
 def own_workspace(c,wid,userid):
     row=c.execute('SELECT * FROM workspaces WHERE id=? AND user_id=?',(wid,userid)).fetchone()
-    if not row: raise HTTPException(404,'工作区不存在')
+    if not row:
+        org=c.execute('SELECT id FROM organizations WHERE workspace_id=?',(wid,)).fetchone()
+        if not org:raise HTTPException(404,'工作区不存在')
+        from .organizations import member
+        member(c,org['id'],userid)
+        row=c.execute('SELECT * FROM workspaces WHERE id=?',(wid,)).fetchone()
     return row
 
 def own_meeting(c,mid,userid):
-    row=c.execute('SELECT m.* FROM meetings m JOIN workspaces w ON w.id=m.workspace_id WHERE m.id=? AND w.user_id=?',(mid,userid)).fetchone()
-    if not row: raise HTTPException(404,'会议不存在')
+    row=c.execute('SELECT m.* FROM meetings m WHERE m.id=?',(mid,)).fetchone()
+    if not row:raise HTTPException(404,'会议不存在')
+    own_workspace(c,row['workspace_id'],userid)
     return row
 
 def own_thread(c,tid,userid):
-    row=c.execute('SELECT t.* FROM threads t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=? AND w.user_id=?',(tid,userid)).fetchone()
-    if not row: raise HTTPException(404,'对话不存在')
+    row=c.execute('SELECT * FROM threads WHERE id=?',(tid,)).fetchone()
+    if not row:raise HTTPException(404,'对话不存在')
+    own_workspace(c,row['workspace_id'],userid)
+    if row['creator_id'] and row['creator_id']!=userid:raise HTTPException(404,'对话不存在')
     return row
 
 def add_months(date,months):
@@ -58,51 +66,43 @@ def grant_subscription_cycle(c,order,plan,start,cycle):
     c.execute('INSERT INTO billing_cycles VALUES(?,?,?)',(order['id'],cycle,ent))
 
 def refresh_cycles(c,userid):
-    from .catalog import order_plan
-    current=datetime.now(timezone.utc)
-    orders=c.execute("SELECT * FROM orders WHERE user_id=? AND status='paid' AND (billing_kind='subscription' OR plan IN ('month','team','year'))",(userid,)).fetchall()
-    for order in orders:
-        plan=order_plan(order)
-        if not plan or not plan.get('months'): continue
-        start=datetime.fromisoformat(order['subscription_start'] or order['paid_at'])
-        end=add_months(start,plan['months'])
-        if not order['subscription_start'] or not order['subscription_end']:
-            c.execute("UPDATE orders SET billing_kind='subscription',subscription_start=?,subscription_end=? WHERE id=?",(start.isoformat(),end.isoformat(),order['id']))
-        c.execute("UPDATE entitlements SET kind='subscription' WHERE id IN (SELECT entitlement_id FROM billing_cycles WHERE order_id=?)",(order['id'],))
-        if current<start or current>=end: continue
-        cycle=(current.year-start.year)*12+current.month-start.month
-        if current<add_months(start,cycle): cycle-=1
-        grant_subscription_cycle(c,order,plan,start,cycle)
+    from .subscriptions import refresh
+    refresh(c,userid)
 
 def balance_breakdown(c,userid):
     refresh_cycles(c,userid)
     result={'subscription':{'minutes':0,'tokens':0},'package':{'minutes':0,'tokens':0}}
-    for row in c.execute('SELECT kind,COALESCE(SUM(minutes),0) m,COALESCE(SUM(tokens),0) r FROM entitlements WHERE user_id=? AND expires>? GROUP BY kind',(userid,now())):
+    for row in c.execute('SELECT kind,COALESCE(SUM(minutes),0) m,COALESCE(SUM(tokens),0) r FROM entitlements WHERE user_id=? AND expires>? AND created<=? GROUP BY kind',(userid,now(),now())):
         result[row['kind']]={'minutes':row['m'],'tokens':row['r']}
     return result
 
 def balance(c,userid):
     refresh_cycles(c,userid)
-    row=c.execute('SELECT COALESCE(SUM(minutes),0) m,COALESCE(SUM(tokens),0) r FROM entitlements WHERE user_id=? AND expires>?',(userid,now())).fetchone()
+    row=c.execute('SELECT COALESCE(SUM(minutes),0) m,COALESCE(SUM(tokens),0) r FROM entitlements WHERE user_id=? AND expires>? AND created<=?',(userid,now(),now())).fetchone()
     return {'minutes':row['m'],'tokens':row['r']}
 
 def quota_overview(c,userid):
     buckets=balance_breakdown(c,userid)
     total={kind:sum(b[kind] for b in buckets.values()) for kind in ('minutes','tokens')}
     spent={bucket:{'minutes':0,'tokens':0} for bucket in buckets}
-    for r in c.execute("SELECT e.kind bucket,u.kind resource,SUM(a.amount) amount FROM usage_allocations a JOIN usage u ON u.id=a.usage_id JOIN entitlements e ON e.id=a.entitlement_id WHERE e.user_id=? AND e.expires>? AND u.kind IN ('minutes','tokens') GROUP BY e.kind,u.kind",(userid,now())):
+    for r in c.execute("SELECT e.kind bucket,u.kind resource,SUM(a.amount) amount FROM usage_allocations a JOIN usage u ON u.id=a.usage_id JOIN entitlements e ON e.id=a.entitlement_id WHERE e.user_id=? AND e.expires>? AND e.created<=? AND u.kind IN ('minutes','tokens') GROUP BY e.kind,u.kind",(userid,now(),now())):
         spent[r['bucket']][r['resource']]=r['amount']
     def percent(left,used):return min(100,round(left/(left+used)*100,1)) if left+used else 0
-    return {'balance':total,'balance_breakdown':buckets,
+    subscription=bool(c.execute("SELECT 1 FROM entitlements WHERE user_id=? AND kind='subscription' AND expires>? AND created<=? LIMIT 1",(userid,now(),now())).fetchone())
+    display_bucket='subscription' if subscription else 'package'
+    return {'balance':total,'balance_breakdown':buckets,'has_subscription':subscription,'display_bucket':display_bucket,
+            'display':{'minutes':buckets[display_bucket]['minutes'],'points':buckets[display_bucket]['tokens']/1000},
+            'points':{k:b['tokens']/1000 for k,b in buckets.items()},
+            'bucket_percent':{bucket:{kind:percent(buckets[bucket][kind],spent[bucket][kind]) for kind in ('minutes','tokens')} for bucket in buckets},
             'remaining_percent':{kind:percent(total[kind],sum(s[kind] for s in spent.values())) for kind in total},
             'ai_remaining_percent':{bucket:percent(buckets[bucket]['tokens'],spent[bucket]['tokens']) for bucket in buckets}}
 
-def charge(c,userid,kind,amount,description):
+def charge(c,userid,kind,amount,description,actor_id=None):
     if kind not in ('minutes','requests','tokens') or amount<1: raise ValueError('invalid charge')
     refresh_cycles(c,userid)
-    rows=c.execute(f"SELECT id,{kind} AS available FROM entitlements WHERE user_id=? AND expires>? AND {kind}>0 ORDER BY CASE WHEN kind='subscription' THEN 0 ELSE 1 END,expires,created,id",(userid,now())).fetchall()
+    rows=c.execute(f"SELECT id,{kind} AS available FROM entitlements WHERE user_id=? AND expires>? AND created<=? AND {kind}>0 ORDER BY CASE WHEN kind='subscription' THEN 0 ELSE 1 END,expires,created,id",(userid,now(),now())).fetchall()
     if sum(r['available'] for r in rows)<amount: raise HTTPException(402,'可用额度不足，请先购买套餐')
-    use=uid(); c.execute('INSERT INTO usage VALUES(?,?,?,?,?,?)',(use,userid,kind,amount,description,now()))
+    use=uid(); c.execute('INSERT INTO usage(id,user_id,kind,amount,description,created,actor_id) VALUES(?,?,?,?,?,?,?)',(use,userid,kind,amount,description,now(),actor_id or userid))
     left=amount
     for row in rows:
         take=min(left,row['available'])

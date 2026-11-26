@@ -97,3 +97,27 @@ def init():
             c.execute("UPDATE usage_refunds SET amount=amount*34200 WHERE usage_id IN (SELECT id FROM usage WHERE kind='requests')")
             c.execute("UPDATE usage SET amount=amount*34200,kind='tokens' WHERE kind='requests'")
         c.execute('CREATE UNIQUE INDEX IF NOT EXISTS orders_trade_no_unique ON orders(trade_no) WHERE trade_no IS NOT NULL')
+        c.executescript('''
+        CREATE TABLE IF NOT EXISTS organizations(id TEXT PRIMARY KEY,name TEXT NOT NULL,owner_id TEXT NOT NULL REFERENCES users(id),wallet_user_id TEXT NOT NULL UNIQUE REFERENCES users(id),workspace_id TEXT NOT NULL UNIQUE REFERENCES workspaces(id),created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS organization_members(organization_id TEXT NOT NULL REFERENCES organizations(id),user_id TEXT NOT NULL REFERENCES users(id),role TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(organization_id,user_id));
+        CREATE TABLE IF NOT EXISTS organization_invites(id TEXT PRIMARY KEY,organization_id TEXT NOT NULL REFERENCES organizations(id),token_hash TEXT NOT NULL UNIQUE,expires TEXT NOT NULL,created_by TEXT NOT NULL REFERENCES users(id),used_by TEXT REFERENCES users(id),created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS subscription_periods(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),cycle INTEGER NOT NULL,user_id TEXT NOT NULL REFERENCES users(id),plan_snapshot TEXT NOT NULL,starts TEXT NOT NULL,ends TEXT NOT NULL,price_cents REAL NOT NULL,minutes REAL NOT NULL,tokens REAL NOT NULL,entitlement_id TEXT REFERENCES entitlements(id),retired INTEGER NOT NULL DEFAULT 0,revision INTEGER NOT NULL DEFAULT 0,UNIQUE(order_id,cycle));
+        CREATE TABLE IF NOT EXISTS checkout_quotes(id TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES users(id),user_id TEXT NOT NULL REFERENCES users(id),plan TEXT NOT NULL,mode TEXT NOT NULL,amount INTEGER NOT NULL,snapshot TEXT NOT NULL,expires TEXT NOT NULL,order_id TEXT REFERENCES orders(id));
+        ''')
+        if 'actor_id' not in {r['name'] for r in c.execute('PRAGMA table_info(usage)')}:
+            c.execute('ALTER TABLE usage ADD COLUMN actor_id TEXT')
+        if 'fulfillment_note' not in {r['name'] for r in c.execute('PRAGMA table_info(orders)')}:
+            c.execute('ALTER TABLE orders ADD COLUMN fulfillment_note TEXT')
+        if 'payment_expires' not in {r['name'] for r in c.execute('PRAGMA table_info(orders)')}:
+            c.execute('ALTER TABLE orders ADD COLUMN payment_expires TEXT')
+        if 'creator_id' not in {r['name'] for r in c.execute('PRAGMA table_info(threads)')}:
+            c.execute('ALTER TABLE threads ADD COLUMN creator_id TEXT')
+        c.executescript('''
+        CREATE INDEX IF NOT EXISTS periods_wallet_time ON subscription_periods(user_id,retired,starts,ends);
+        CREATE INDEX IF NOT EXISTS orders_wallet_pending ON orders(user_id,status,payment_expires);
+        CREATE INDEX IF NOT EXISTS members_user ON organization_members(user_id,organization_id);
+        CREATE INDEX IF NOT EXISTS entitlements_wallet_time ON entitlements(user_id,expires,created);
+        CREATE INDEX IF NOT EXISTS threads_meeting_creator ON threads(meeting_id,creator_id);
+        ''')
+        from .subscriptions import migrate_periods
+        migrate_periods(c)

@@ -63,6 +63,8 @@ def payment_url(order):
     plan=order_plan(order)
     base=os.environ['PUBLIC_BASE_URL'].rstrip('/')
     biz={'out_trade_no':order['id'],'product_code':'FAST_INSTANT_TRADE_PAY','total_amount':f'{Decimal(order["amount"])/100:.2f}','subject':'EvidenceFlow '+plan['name']}
+    if order.get('payment_expires'):
+        biz['time_expire']=datetime.fromisoformat(order['payment_expires']).astimezone(ZoneInfo('Asia/Shanghai')).strftime('%Y-%m-%d %H:%M:%S')
     params=signed_params('alipay.trade.page.pay',biz,notify_url=base+'/api/payments/alipay/notify',return_url=base+'/?payment=return&order='+order['id'])
     return gateway_url()+'?'+urlencode(params)
 
@@ -92,21 +94,10 @@ def apply_verified_trade(c,p,source):
     if c.execute('SELECT 1 FROM orders WHERE trade_no=? AND id<>?',(p['trade_no'],order['id'])).fetchone(): return False
     plan=order_plan(order)
     if not plan: return False
-    from .core import add_months, refresh_cycles, grant_subscription_cycle
     stamp=now()
-    if plan.get('months'):
-        refresh_cycles(c,order['user_id'])
-        latest=c.execute("SELECT MAX(subscription_end) FROM orders WHERE user_id=? AND status='paid' AND billing_kind='subscription'",(order['user_id'],)).fetchone()[0]
-        start=max(stamp,latest or stamp)
-        end=add_months(datetime.fromisoformat(start),plan['months']).isoformat()
-        c.execute("UPDATE orders SET status='paid',trade_no=?,paid_at=?,billing_kind='subscription',subscription_start=?,subscription_end=? WHERE id=? AND status='pending'",(p['trade_no'],stamp,start,end,order['id']))
-        if start<=stamp:
-            grant_subscription_cycle(c,dict(order),plan,datetime.fromisoformat(start),0)
-    else:
-        permanent=bool(plan.get('permanent'))
-        until=PERPETUAL_EXPIRY if permanent else (datetime.now(timezone.utc)+timedelta(days=plan.get('days',365))).isoformat()
-        c.execute("UPDATE orders SET status='paid',trade_no=?,paid_at=?,billing_kind='package' WHERE id=? AND status='pending'",(p['trade_no'],stamp,order['id']))
-        c.execute('INSERT INTO entitlements(id,user_id,order_id,plan,minutes,requests,expires,created,kind,permanent,tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(uid(),order['user_id'],order['id'],order['plan'],plan['minutes'],plan.get('requests',0),until,stamp,'package',int(permanent),token_quota(plan)))
+    c.execute("UPDATE orders SET status='paid',trade_no=?,paid_at=? WHERE id=? AND status='pending'",(p['trade_no'],stamp,order['id']))
+    from .subscriptions import fulfill
+    fulfill(c,dict(order),plan)
     return True
 
 def apply_notification(c,p):

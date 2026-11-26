@@ -83,17 +83,17 @@ def test_signed_payment_idempotent_and_amount_checked(client,monkeypatch,tmp_pat
     pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
     for k,v in {'ALIPAY_APP_ID':'test-app','ALIPAY_SELLER_ID':'2088000000000001','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub),'ALIPAY_GATEWAY':'https://openapi.alipay.com/gateway.do'}.items(): monkeypatch.setenv(k,v)
     order=client.post('/api/orders',json={'plan':'pack_small'}).json();assert order['url'].startswith('https://openapi.alipay.com/')
-    params={'app_id':'test-app','out_trade_no':order['id'],'total_amount':'9.90','trade_status':'TRADE_SUCCESS','trade_no':'trade-unique-1','seller_id':'2088000000000001','sign_type':'RSA2'}
+    params={'app_id':'test-app','out_trade_no':order['id'],'total_amount':'19.90','trade_status':'TRADE_SUCCESS','trade_no':'trade-unique-1','seller_id':'2088000000000001','sign_type':'RSA2'}
     def sign(p):return base64.b64encode(private.sign(canonical(p,True).encode(),padding.PKCS1v15(),hashes.SHA256())).decode()
     wrong={**params,'total_amount':'0.01'};wrong['sign']=sign(wrong)
     assert client.post('/api/payments/alipay/notify',data=wrong).text=='failure'
-    refund={**params,'out_biz_no':'refund-1','refund_fee':'9.90'};refund['sign']=sign(refund)
+    refund={**params,'out_biz_no':'refund-1','refund_fee':'19.90'};refund['sign']=sign(refund)
     assert client.post('/api/payments/alipay/notify',data=refund).text=='failure'
     assert client.get('/api/me').json()['balance']['minutes']==0
     params['sign']=sign(params)
     assert client.post('/api/payments/alipay/notify',data=params).text=='success'
     assert client.post('/api/payments/alipay/notify',data=params).text=='success'
-    assert client.get('/api/me').json()['balance']=={'minutes':60,'tokens':50000}
+    assert client.get('/api/me').json()['balance']=={'minutes':60,'tokens':80000}
     tamper={**params,'total_amount':'9.91'}
     assert client.post('/api/payments/alipay/notify',data=tamper).text=='failure'
     with db() as c: assert c.execute('SELECT COUNT(*) n FROM entitlements WHERE order_id=?',(order['id'],)).fetchone()['n']==1
@@ -159,12 +159,12 @@ def test_refresh_confirms_only_matching_verified_order_and_is_idempotent(client,
     monkeypatch.setattr(module,'query_transaction',fake_query)
     assert client.post(f'/api/orders/{oid}/refresh').status_code==409
     assert client.get('/api/me').json()['balance']['minutes']==0
-    bad['total_amount']='9.90';bad['seller_id']='2088000000000999'
+    bad['total_amount']='19.90';bad['seller_id']='2088000000000999'
     assert client.post(f'/api/orders/{oid}/refresh').status_code==409
     del bad['seller_id']
     assert client.post(f'/api/orders/{oid}/refresh').json()['status']=='paid'
     assert client.post(f'/api/orders/{oid}/refresh').json()['status']=='paid'
-    assert client.get('/api/me').json()['balance']=={'minutes':60,'tokens':50000}
+    assert client.get('/api/me').json()['balance']=={'minutes':60,'tokens':80000}
     with db() as c:assert c.execute('SELECT COUNT(*) n FROM entitlements WHERE order_id=?',(oid,)).fetchone()['n']==1
 
 
@@ -176,7 +176,7 @@ def test_payment_prevents_cross_environment_and_rejects_wrong_seller(client,monk
     pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
     for k,v in {'ALIPAY_APP_ID':'env-test','ALIPAY_SELLER_ID':'2088000000000003','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub),'ALIPAY_GATEWAY':'https://openapi.alipay.com/gateway.do'}.items():monkeypatch.setenv(k,v)
     oid=client.post('/api/orders',json={'plan':'pack_small'}).json()['id']
-    params={'app_id':'env-test','out_trade_no':oid,'total_amount':'9.90','trade_status':'TRADE_SUCCESS','trade_no':'seller-check','seller_id':'2088000000000004','sign_type':'RSA2'}
+    params={'app_id':'env-test','out_trade_no':oid,'total_amount':'19.90','trade_status':'TRADE_SUCCESS','trade_no':'seller-check','seller_id':'2088000000000004','sign_type':'RSA2'}
     params['sign']=base64.b64encode(private.sign(canonical(params,True).encode(),padding.PKCS1v15(),hashes.SHA256())).decode()
     assert client.post('/api/payments/alipay/notify',data=params).text=='failure'
     assert client.get('/api/me').json()['balance']['minutes']==0
@@ -193,7 +193,7 @@ def test_closed_notification_never_grants_credit(client,monkeypatch,tmp_path):
     pub.write_bytes(private.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo))
     for k,v in {'ALIPAY_APP_ID':'test-closed','ALIPAY_SELLER_ID':'2088000000000005','ALIPAY_PRIVATE_KEY_PATH':str(priv),'ALIPAY_PUBLIC_KEY_PATH':str(pub),'ALIPAY_GATEWAY':'https://openapi.alipay.com/gateway.do'}.items():monkeypatch.setenv(k,v)
     oid=client.post('/api/orders',json={'plan':'pack_small'}).json()['id']
-    p={'app_id':'test-closed','out_trade_no':oid,'total_amount':'9.90','trade_status':'TRADE_CLOSED','trade_no':'closed-trade','seller_id':'2088000000000005','refund_fee':'0.00','gmt_refund':'null','out_biz_no':'null','sign_type':'RSA2'}
+    p={'app_id':'test-closed','out_trade_no':oid,'total_amount':'19.90','trade_status':'TRADE_CLOSED','trade_no':'closed-trade','seller_id':'2088000000000005','refund_fee':'0.00','gmt_refund':'null','out_biz_no':'null','sign_type':'RSA2'}
     p['sign']=base64.b64encode(private.sign(canonical(p,True).encode(),padding.PKCS1v15(),hashes.SHA256())).decode()
     assert client.post('/api/payments/alipay/notify',data=p).text=='success'
     assert client.post('/api/payments/alipay/notify',data=p).text=='success'
@@ -242,7 +242,7 @@ def test_end_to_end_reconcile_verifies_signed_alipay_response(client,monkeypatch
         params={k:v[0] for k,v in parse_qs(request.content.decode()).items()}
         private.public_key().verify(base64.b64decode(params['sign']),canonical(params).encode(),padding.PKCS1v15(),hashes.SHA256())
         assert params['method']=='alipay.trade.query' and json.loads(params['biz_content'])['out_trade_no']==oid
-        node=json.dumps({'code':'10000','msg':'成功','out_trade_no':oid,'trade_no':'mock-gateway-trade','trade_status':'TRADE_SUCCESS','total_amount':'9.90'},ensure_ascii=False,separators=(',',':'))
+        node=json.dumps({'code':'10000','msg':'成功','out_trade_no':oid,'trade_no':'mock-gateway-trade','trade_status':'TRADE_SUCCESS','total_amount':'19.90'},ensure_ascii=False,separators=(',',':'))
         signature=base64.b64encode(private.sign(node.encode('gbk'),padding.PKCS1v15(),hashes.SHA256())).decode()
         return httpx.Response(200,content=('{"alipay_trade_query_response":'+node+',"sign":"'+signature+'"}').encode('gbk'),headers={'Content-Type':'text/html;charset=GBK'})
     original=httpx.AsyncClient

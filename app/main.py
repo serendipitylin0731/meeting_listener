@@ -14,12 +14,14 @@ from . import providers
 from .media import media_binary
 from .summaries import summary_plan, generate_summary_text
 from .ai_usage import reserve_ai,settle_ai,metered
-from .catalog import token_quota
+from .catalog import token_quota,TOKENS_PER_POINT
+from .organizations import router as organizations_router, wallet, member, meeting_wallet
 from .records import router as records_router, own_recording, recording_list, meeting_segments, sync_meeting, mark_changed, ensure_idle
 
 app=FastAPI(title='EvidenceFlow',docs_url=None,redoc_url=None)
 init()
 app.include_router(records_router)
+app.include_router(organizations_router)
 logger=logging.getLogger('evidenceflow')
 AUDIO=DATA/'audio'; AUDIO.mkdir(exist_ok=True)
 ORIGINAL=DATA/'original'; ORIGINAL.mkdir(exist_ok=True)
@@ -42,7 +44,11 @@ class SegmentEdit(BaseModel):
 class Thread(BaseModel):
     title:str=Field(default='新对话',min_length=1,max_length=100)
     meeting_id:str|None=None
-class Order(BaseModel): plan:str
+class Order(BaseModel):
+    plan:str
+    mode:str='auto'
+    quote_id:str|None=None
+    organization_id:str|None=None
 class TaskEdit(BaseModel): done:bool
 
 def rows(cur): return [dict(x) for x in cur.fetchall()]
@@ -66,7 +72,7 @@ def health(): return {'ok':True}
 @app.post('/api/register')
 def register(data:Auth, response: __import__('fastapi').Response):
     email=data.email.strip().lower()
-    if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',email): raise HTTPException(400,'邮箱格式不正确')
+    if email.endswith('@wallet.evidenceflow.invalid') or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',email): raise HTTPException(400,'邮箱格式不正确')
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
         if c.execute('SELECT 1 FROM users WHERE email=?',(email,)).fetchone(): raise HTTPException(409,'邮箱已注册')
@@ -80,7 +86,7 @@ def register(data:Auth, response: __import__('fastapi').Response):
 def login(data:Auth, response: __import__('fastapi').Response):
     with db() as c:
         row=c.execute('SELECT * FROM users WHERE email=?',(data.email.strip().lower(),)).fetchone()
-        if not row or not verify(data.password,row['password']): raise HTTPException(401,'邮箱或密码错误')
+        if not row or c.execute('SELECT 1 FROM organizations WHERE wallet_user_id=?',(row['id'],)).fetchone() or not verify(data.password,row['password']): raise HTTPException(401,'邮箱或密码错误')
         token=session(c,row['id'])
     setcookie(response,token); return {'id':row['id'],'name':row['name']}
 
@@ -111,12 +117,15 @@ def create_workspace(d:Workspace,u=Depends(user)):
 @app.put('/api/workspaces/{wid}')
 def edit_workspace(wid:str,d:Workspace,u=Depends(user)):
     with db() as c:
-        own_workspace(c,wid,u['id']);c.execute('UPDATE workspaces SET name=?,description=? WHERE id=?',(d.name.strip(),d.description,wid))
+        own_workspace(c,wid,u['id'])
+        if c.execute('SELECT 1 FROM organizations WHERE workspace_id=?',(wid,)).fetchone():raise HTTPException(409,'企业录音区不使用工作区设置')
+        c.execute('UPDATE workspaces SET name=?,description=? WHERE id=?',(d.name.strip(),d.description,wid))
     return {'ok':True}
 @app.delete('/api/workspaces/{wid}')
 def delete_workspace(wid:str,u=Depends(user)):
     with db() as c:
         own_workspace(c,wid,u['id'])
+        if c.execute('SELECT 1 FROM organizations WHERE workspace_id=?',(wid,)).fetchone():raise HTTPException(409,'企业录音区不能通过工作区接口删除')
         if c.execute("SELECT 1 FROM meetings WHERE workspace_id=? AND status IN ('处理中','录音中') LIMIT 1",(wid,)).fetchone(): raise HTTPException(409,'工作区有会议正在录音或转写')
         if c.execute("SELECT 1 FROM jobs j JOIN meetings m ON m.id=j.meeting_id WHERE m.workspace_id=? AND j.summary_state='queued' LIMIT 1",(wid,)).fetchone(): raise HTTPException(409,'工作区有会议纪要正在生成')
         records=rows(c.execute('SELECT r.audio_path,r.original_path FROM recordings r JOIN meetings m ON m.id=r.meeting_id WHERE m.workspace_id=?',(wid,)));c.execute('DELETE FROM workspaces WHERE id=?',(wid,))
@@ -138,7 +147,7 @@ def create_meeting(wid:str,d:Meeting,u=Depends(user)):
 @app.get('/api/meetings/{mid}')
 def meeting(mid:str,u=Depends(user)):
     with db() as c:
-        m=dict(own_meeting(c,mid,u['id']));m['segments']=meeting_segments(c,mid);m['recordings']=recording_list(c,mid);m['tasks']=rows(c.execute('SELECT * FROM tasks WHERE meeting_id=?',(mid,)));m['has_audio']=any(r['has_audio'] for r in m['recordings']);m.pop('audio_path',None);m.pop('original_path',None)
+        m=dict(own_meeting(c,mid,u['id']));o=c.execute('SELECT id,name FROM organizations WHERE workspace_id=?',(m['workspace_id'],)).fetchone();m['organization_id']=o['id'] if o else None;m['organization_name']=o['name'] if o else None;m['segments']=meeting_segments(c,mid);m['recordings']=recording_list(c,mid);m['tasks']=rows(c.execute('SELECT * FROM tasks WHERE meeting_id=?',(mid,)));m['has_audio']=any(r['has_audio'] for r in m['recordings']);m.pop('audio_path',None);m.pop('original_path',None)
         m['summary_state']='queued' if c.execute("SELECT 1 FROM jobs WHERE meeting_id=? AND summary_state='queued'",(mid,)).fetchone() else 'none'
         if m['summary_state']=='none':
             job=c.execute('SELECT summary_state FROM jobs WHERE meeting_id=? ORDER BY rowid DESC LIMIT 1',(mid,)).fetchone();m['summary_state']=job['summary_state'] if job else 'none'
@@ -255,7 +264,7 @@ async def run_job(jobid):
                 try:
                     if c.execute("SELECT 1 FROM recordings WHERE meeting_id=? AND status IN ('录音中','处理中','待转写')",(mid,)).fetchone() or c.execute("SELECT 1 FROM jobs WHERE meeting_id=? AND summary_state='queued'",(mid,)).fetchone():raise HTTPException(409,'还有录音待转写或纪要正在生成，可稍后统一整理')
                     if not os.getenv('DEEPSEEK_API','').strip():raise HTTPException(503,'AI 服务尚未配置')
-                    _,units=summary_plan(meeting_segments(c,mid));summary_usage=reserve_ai(c,job['user_id'],units,'自动生成会议纪要');summary_state='queued';error=None
+                    _,units=summary_plan(meeting_segments(c,mid));summary_usage=reserve_ai(c,c.execute('SELECT user_id FROM usage WHERE id=?',(job['usage_id'],)).fetchone()[0],units,'自动生成会议纪要',job['user_id']);summary_state='queued';error=None
                 except HTTPException as exc:
                     if exc.status_code not in (400,402,409,503):raise
                     summary_usage=None;summary_state='unavailable';error='转写已完成；'+str(exc.detail)
@@ -312,7 +321,7 @@ async def transcribe_recording(rid:str,u=Depends(user)):
         if not r['audio_path']:raise HTTPException(400,'请先上传或保存这条录音')
         if r['status'] in ('处理中','录音中') or r['transcript_kind']=='final':raise HTTPException(409,'录音已转写或正在处理')
         if c.execute("SELECT 1 FROM jobs WHERE meeting_id=? AND summary_state='queued'",(mid,)).fetchone():raise HTTPException(409,'请等待会议纪要生成完毕')
-        usage=charge(c,u['id'],'minutes',math.ceil(r['duration']/60),'转写：'+r['title']);c.execute("UPDATE recordings SET status='处理中',error=NULL WHERE id=?",(rid,));mark_changed(c,mid)
+        usage=charge(c,meeting_wallet(c,mid,u['id']),'minutes',math.ceil(r['duration']/60),'转写：'+r['title'],u['id']);c.execute("UPDATE recordings SET status='处理中',error=NULL WHERE id=?",(rid,));mark_changed(c,mid)
         c.execute('INSERT INTO jobs(id,meeting_id,recording_id,user_id,usage_id,status,created) VALUES(?,?,?,?,?,?,?)',(task,mid,rid,u['id'],usage,'submitting',now()))
     try:await providers.submit_asr(task,url)
     except __import__('httpx').RequestError:
@@ -398,7 +407,7 @@ async def make_summary(mid:str,u=Depends(user)):
         if c.execute("SELECT 1 FROM recordings WHERE meeting_id=? AND status IN ('录音中','处理中')",(mid,)).fetchone():raise HTTPException(409,'请先结束录音或等待转写完成')
         segs=meeting_segments(c,mid)
         chunks,units=summary_plan(segs)
-        use=reserve_ai(c,u['id'],units,'生成会议纪要')
+        use=reserve_ai(c,meeting_wallet(c,mid,u['id']),units,'生成会议纪要',u['id'])
     try: content,spent=await metered(generate_summary_text,chunks)
     except Exception as e:
         with db() as c: refund(c,use)
@@ -426,13 +435,13 @@ def save_summary(mid:str,d:Text,u=Depends(user)):
 @app.get('/api/workspaces/{wid}/threads')
 def threads(wid:str,u=Depends(user)):
     with db() as c:
-        own_workspace(c,wid,u['id']);return rows(c.execute('SELECT * FROM threads WHERE workspace_id=? ORDER BY created DESC',(wid,)))
+        own_workspace(c,wid,u['id']);return rows(c.execute('SELECT * FROM threads WHERE workspace_id=? AND (creator_id=? OR creator_id IS NULL) ORDER BY created DESC',(wid,u['id'])))
 @app.post('/api/workspaces/{wid}/threads')
 def create_thread(wid:str,d:Thread,u=Depends(user)):
     with db() as c:
         own_workspace(c,wid,u['id'])
         if d.meeting_id and own_meeting(c,d.meeting_id,u['id'])['workspace_id']!=wid: raise HTTPException(400,'会议不属于此工作区')
-        tid=uid();c.execute('INSERT INTO threads VALUES(?,?,?,?,?)',(tid,wid,d.title,d.meeting_id,now()))
+        tid=uid();c.execute('INSERT INTO threads(id,workspace_id,title,meeting_id,created,creator_id) VALUES(?,?,?,?,?,?)',(tid,wid,d.title,d.meeting_id,now(),u['id']))
     return {'id':tid}
 @app.delete('/api/threads/{tid}')
 def delete_thread(tid:str,u=Depends(user)):
@@ -447,7 +456,7 @@ async def agent(tid:str,d:Text,u=Depends(user)):
     if len(d.text)>4000 or len(d.text.encode('utf-8'))>8000: raise HTTPException(400,'问题过长，请缩短后重试')
     if not os.getenv('DEEPSEEK_API','').strip(): raise HTTPException(503,'AI 服务尚未配置')
     with db() as c:
-        c.execute('BEGIN IMMEDIATE');t=own_thread(c,tid,u['id']); use=reserve_ai(c,u['id'],1,'会议问答')
+        c.execute('BEGIN IMMEDIATE');t=own_thread(c,tid,u['id']); use=reserve_ai(c,c.execute('SELECT user_id FROM workspaces WHERE id=?',(t['workspace_id'],)).fetchone()[0],1,'会议问答',u['id'])
         sql='SELECT s.id,s.start_ms,s.speaker,s.text,m.title,m.id meeting_id FROM segments s JOIN meetings m ON m.id=s.meeting_id WHERE m.workspace_id=?'
         params=[t['workspace_id']]
         if t['meeting_id']: sql+=' AND m.id=?';params.append(t['meeting_id'])
@@ -490,7 +499,7 @@ async def proposal(tid:str,mid:str,d:Text,u=Depends(user)):
         if len((m['summary']+d.text).encode('utf-8'))>22000: raise HTTPException(400,'纪要或修改要求过长，请缩短后重试')
         base=m['summary']
         if not base: raise HTTPException(400,'请先生成会议纪要')
-        use=reserve_ai(c,u['id'],1,'纪要修改建议')
+        use=reserve_ai(c,meeting_wallet(c,mid,u['id']),1,'纪要修改建议',u['id'])
     try: revised,spent=await metered(providers.chat,[{'role':'system','content':'你是会议纪要编辑助手。只根据现有纪要和用户要求改写全文，保留来源引用，不要编造事实。直接输出修改后的完整纪要。'}, {'role':'user','content':'原纪要：\n'+base+'\n\n修改要求：'+d.text}],2200)
     except Exception as e:
         with db() as c: refund(c,use)
@@ -530,11 +539,12 @@ def add_task(mid:str,d:Text,u=Depends(user)):
     return {'ok':True}
 
 @app.get('/api/billing')
-def billing(u=Depends(user)):
+def billing(organization_id:str|None=None,u=Depends(user)):
     from .core import quota_overview
     from .catalog import order_plan
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
+        actor=u['id'];org=member(c,organization_id,actor) if organization_id else None;can_purchase=not org or org['role'] in ('owner','admin');u={'id':wallet(c,actor,organization_id)}
         quota=quota_overview(c,u['id'])
         orders=rows(c.execute('SELECT * FROM orders WHERE user_id=? ORDER BY created DESC LIMIT 100',(u['id'],)))
         for order in orders:
@@ -551,29 +561,72 @@ def billing(u=Depends(user)):
         for order in subscriptions:
             plan=order_plan(order);order['plan_name']=plan['name']
             order['monthly_minutes']=plan['minutes'];order['monthly_tokens']=token_quota(plan)
-            order['active']=order['subscription_start']<=now()<order['subscription_end']
-        return {'plans':PLANS,'payment_enabled':enabled(),'payment_sandbox':sandbox_mode(),**quota,'subscriptions':subscriptions,'entitlements':entitlements,'orders':orders,'usage':rows(c.execute('SELECT u.*,COALESCE(r.amount,0) AS refunded FROM usage u LEFT JOIN usage_refunds r ON r.usage_id=u.id WHERE u.user_id=? ORDER BY u.created DESC LIMIT 100',(u['id'],)))}
+            period=c.execute('SELECT * FROM subscription_periods WHERE order_id=? AND retired=0 AND starts<=? AND ends>? LIMIT 1',(order['id'],now(),now())).fetchone()
+            order['active']=bool(period)
+            if period:
+                order['plan_name']=json.loads(period['plan_snapshot'])['name'];order['monthly_minutes']=period['minutes'];order['monthly_tokens']=period['tokens']
+        from .subscriptions import period_view
+        periods=period_view(c,u['id'])
+        plans={k:p for k,p in PLANS.items() if (p['kind']=='package' and (p.get('audience')!='enterprise' or bool(org))) or (p['kind']=='subscription' and (p.get('audience')=='enterprise')==bool(org))}
+        return {'plans':plans,'can_purchase':can_purchase,'organization_id':organization_id,'organization_name':org['name'] if org else None,'periods':periods,'tokens_per_point':TOKENS_PER_POINT,'payment_enabled':enabled(),'payment_sandbox':sandbox_mode(),**quota,'subscriptions':subscriptions if can_purchase else [],'entitlements':entitlements if can_purchase else [],'orders':orders if can_purchase else [],'usage':rows(c.execute('SELECT u.*,COALESCE(r.amount,0) AS refunded FROM usage u LEFT JOIN usage_refunds r ON r.usage_id=u.id WHERE u.user_id=? AND (? OR u.actor_id=?) ORDER BY u.created DESC LIMIT 100',(u['id'],can_purchase,actor)))}
 
 @app.get('/api/quota')
-def quota(u=Depends(user)):
+def quota(organization_id:str|None=None,u=Depends(user)):
     from .core import quota_overview
     with db() as c:
-        c.execute('BEGIN IMMEDIATE');return quota_overview(c,u['id'])
+        c.execute('BEGIN IMMEDIATE');q=quota_overview(c,wallet(c,u['id'],organization_id));q['organization_id']=organization_id;return q
+@app.post('/api/checkout/quote')
+def checkout_quote(d:Order,u=Depends(user)):
+    from .subscriptions import quote
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE');owner=wallet(c,u['id'],d.organization_id,True)
+        return quote(c,owner,u['id'],d.plan,d.mode)
+
 @app.post('/api/orders')
 def create_order(d:Order,u=Depends(user)):
-    if d.plan not in PLANS: raise HTTPException(400,'套餐不存在')
-    if not enabled(): raise HTTPException(503,'支付宝收款尚未开通')
-    order={'id':uid(),'user_id':u['id'],'plan':d.plan,'amount':PLANS[d.plan]['price'],**current_config()}
-    try: url=payment_url(order)
-    except Exception: raise HTTPException(503,'支付配置错误，请联系管理员')
-    with db() as c: c.execute('INSERT INTO orders(id,user_id,plan,amount,status,created,plan_snapshot,payment_app_id,payment_gateway,seller_id,billing_kind) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(order['id'],u['id'],d.plan,order['amount'],'pending',now(),json.dumps(PLANS[d.plan],ensure_ascii=False),order['payment_app_id'],order['payment_gateway'],order['seller_id'],PLANS[d.plan]['kind']))
+    from .subscriptions import quote
+    if not enabled():raise HTTPException(503,'支付宝收款尚未开通')
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE');owner=wallet(c,u['id'],d.organization_id,True)
+        if d.quote_id:
+            q=c.execute('SELECT * FROM checkout_quotes WHERE id=? AND actor_id=? AND user_id=? AND plan=? AND expires>? AND order_id IS NULL',(d.quote_id,u['id'],owner,d.plan,now())).fetchone()
+            if not q:raise HTTPException(409,'报价已变化或过期，请返回确认购买')
+        else:
+            data=quote(c,owner,u['id'],d.plan,d.mode);q=c.execute('SELECT * FROM checkout_quotes WHERE id=?',(data['id'],)).fetchone()
+        snapshot=json.loads(q['snapshot']);detail=snapshot.get('_fulfillment',{})
+        if snapshot['kind']=='subscription':
+            pending=c.execute("SELECT 1 FROM orders WHERE user_id=? AND status='pending' AND payment_expires>? AND billing_kind='subscription'",(owner,now())).fetchone()
+            if pending:raise HTTPException(409,'已有待支付的订阅订单，请先完成或等待过期')
+            from .subscriptions import RANK
+            tiers=[RANK.get(json.loads(r['plan_snapshot']).get('tier'),0) for r in c.execute('SELECT plan_snapshot FROM subscription_periods WHERE user_id=? AND retired=0 AND ends>?',(owner,now()))]
+            if RANK.get(snapshot.get('tier'),0)<max(tiers,default=0):raise HTTPException(409,'订阅状态已变化，请重新确认')
+
+        if detail.get('period_id'):
+            parent=c.execute('SELECT revision,retired FROM subscription_periods WHERE id=?',(detail['period_id'],)).fetchone()
+            if not parent or parent['retired'] or parent['revision']!=detail['revision']:raise HTTPException(409,'订阅状态已变化，请重新确认')
+        order={'id':uid(),'user_id':owner,'plan':d.plan,'amount':q['amount'],'plan_snapshot':q['snapshot'],'payment_expires':q['expires'],**current_config()}
+        try:url=payment_url(order)
+        except Exception:raise HTTPException(503,'支付配置错误，请联系管理员')
+        c.execute('INSERT INTO orders(id,user_id,plan,amount,status,created,plan_snapshot,payment_app_id,payment_gateway,seller_id,billing_kind,payment_expires) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(order['id'],owner,d.plan,order['amount'],'pending',now(),q['snapshot'],order['payment_app_id'],order['payment_gateway'],order['seller_id'],snapshot['kind'],q['expires']))
+        c.execute('UPDATE checkout_quotes SET order_id=? WHERE id=?',(order['id'],q['id']))
     return {'id':order['id'],'url':url}
+
+def accessible_order(c,order_id,userid):
+    order=c.execute('SELECT * FROM orders WHERE id=?',(order_id,)).fetchone()
+    if not order:raise HTTPException(404,'订单不存在')
+    if order['user_id']!=userid:
+        org=c.execute('SELECT id FROM organizations WHERE wallet_user_id=?',(order['user_id'],)).fetchone()
+        if not org:raise HTTPException(404,'订单不存在')
+        member(c,org['id'],userid,True)
+    return order
+
 @app.post('/api/orders/{order_id}/pay')
 def retry_order(order_id:str,u=Depends(user)):
     with db() as c:
-        order=c.execute('SELECT * FROM orders WHERE id=? AND user_id=?',(order_id,u['id'])).fetchone()
+        order=accessible_order(c,order_id,u['id'])
     if not order: raise HTTPException(404,'订单不存在')
     if order['status']!='pending': raise HTTPException(409,'订单状态不允许重新支付')
+    if order['payment_expires'] and order['payment_expires']<=now():raise HTTPException(409,'支付报价已过期，请刷新订单状态后重新购买')
     if not order_matches_config(order): raise HTTPException(409,'订单所属支付环境与当前配置不一致，请联系管理员')
     if not enabled(): raise HTTPException(503,'支付宝收款尚未开通')
     try: return {'id':order_id,'url':payment_url(order)}
@@ -582,7 +635,7 @@ def retry_order(order_id:str,u=Depends(user)):
 @app.post('/api/orders/{order_id}/refresh')
 async def refresh_order(order_id:str,u=Depends(user)):
     with db() as c:
-        order=c.execute('SELECT * FROM orders WHERE id=? AND user_id=?',(order_id,u['id'])).fetchone()
+        order=accessible_order(c,order_id,u['id'])
     if not order: raise HTTPException(404,'订单不存在')
     if order['status']=='paid': return {'status':'paid','message':'订单已支付'}
     if order['status']!='pending': return {'status':order['status'],'message':'订单已结束'}
@@ -666,7 +719,7 @@ async def live_recording(ws,mid=None,rid=None):
                 own_meeting(c,mid,u['id']);rid=uid()
                 c.execute('INSERT INTO recordings(id,meeting_id,title,source_type,created) VALUES(?,?,?,?,?)',(rid,mid,'实时录入','live',now()));r=c.execute('SELECT * FROM recordings WHERE id=?',(rid,)).fetchone()
             if r['audio_path'] or r['status'] in ('录音中','处理中'):return await ws.close(code=1008)
-            if balance(c,u['id'])['minutes']<1:return await ws.close(code=1008,reason='转写额度不足')
+            if balance(c,meeting_wallet(c,mid,u['id']))['minutes']<1:return await ws.close(code=1008,reason='转写额度不足')
             c.execute("UPDATE recordings SET status='录音中' WHERE id=?",(rid,));mark_changed(c,mid)
         await ws.accept()
     except Exception:
@@ -712,7 +765,7 @@ async def live_recording(ws,mid=None,rid=None):
                     if needed>reserved:
                         try:
                             with db() as c:
-                                c.execute('BEGIN IMMEDIATE');use=charge(c,u['id'],'minutes',1,'实时识别：'+r['title']);usage_ids.append(use)
+                                c.execute('BEGIN IMMEDIATE');use=charge(c,meeting_wallet(c,mid,u['id']),'minutes',1,'实时识别：'+r['title'],u['id']);usage_ids.append(use)
                             reserved+=1
                         except HTTPException:
                             await ws.send_json({'error':'转写额度已用完，正在保存录音'});break

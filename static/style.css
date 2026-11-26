@@ -2879,3 +2879,96 @@ summary:focus-visible {
     display: none;
   }
 }
+
+.enterprise-toolbar {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 22px;
+}
+.enterprise-toolbar .field {
+  margin: 0;
+  min-width: 220px;
+}
+.billing-scope {
+  width: auto;
+  max-width: 240px;
+}
+.selected-balance {
+  margin: 24px 0;
+}
+.absolute-balances {
+  display: flex;
+  gap: 65px;
+  margin: 26px 0;
+}
+.absolute-balances > div {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+}
+.absolute-balances strong {
+  font-size: 30px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.absolute-balances span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.flexible-plans {
+  grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
+}
+.plan-card .plan-benefits {
+  min-height: 150px;
+}
+.quota-absolute svg {
+  transform: none;
+  stroke-width: 1.6;
+}
+@media (max-width: 650px) {
+  .enterprise-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .enterprise-toolbar .field {
+    min-width: 0;
+  }
+  .absolute-balances {
+    gap: 30px;
+    flex-wrap: wrap;
+  }
+  .absolute-balances strong {
+    font-size: 25px;
+  }
+  .billing-scope {
+    max-width: 100%;
+  }
+  .flexible-plans {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 900px) {
+  .shell,
+  .shell.sidebar-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sidebar,
+  .sidebar .nav {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+@media (max-width: 650px) {
+  .shell:not(.sidebar-collapsed) .nav button svg {
+    display: none;
+  }
+  .sidebar .nav {
+    gap: 3px;
+    justify-content: space-between;
+  }
+  .sidebar .nav button {
+    padding: 12px 8px;
+  }
+}
