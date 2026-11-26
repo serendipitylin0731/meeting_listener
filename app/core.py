@@ -86,6 +86,17 @@ def balance(c,userid):
     row=c.execute('SELECT COALESCE(SUM(minutes),0) m,COALESCE(SUM(tokens),0) r FROM entitlements WHERE user_id=? AND expires>?',(userid,now())).fetchone()
     return {'minutes':row['m'],'tokens':row['r']}
 
+def quota_overview(c,userid):
+    buckets=balance_breakdown(c,userid)
+    total={kind:sum(b[kind] for b in buckets.values()) for kind in ('minutes','tokens')}
+    spent={bucket:{'minutes':0,'tokens':0} for bucket in buckets}
+    for r in c.execute("SELECT e.kind bucket,u.kind resource,SUM(a.amount) amount FROM usage_allocations a JOIN usage u ON u.id=a.usage_id JOIN entitlements e ON e.id=a.entitlement_id WHERE e.user_id=? AND e.expires>? AND u.kind IN ('minutes','tokens') GROUP BY e.kind,u.kind",(userid,now())):
+        spent[r['bucket']][r['resource']]=r['amount']
+    def percent(left,used):return min(100,round(left/(left+used)*100,1)) if left+used else 0
+    return {'balance':total,'balance_breakdown':buckets,
+            'remaining_percent':{kind:percent(total[kind],sum(s[kind] for s in spent.values())) for kind in total},
+            'ai_remaining_percent':{bucket:percent(buckets[bucket]['tokens'],spent[bucket]['tokens']) for bucket in buckets}}
+
 def charge(c,userid,kind,amount,description):
     if kind not in ('minutes','requests','tokens') or amount<1: raise ValueError('invalid charge')
     refresh_cycles(c,userid)

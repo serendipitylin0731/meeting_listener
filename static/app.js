@@ -7,7 +7,10 @@ const state = {
   thread: null,
   auth: "login",
   tab: "summary",
+  quota: null,
 };
+let quotaPending = null,
+  quotaTimer = null;
 const appearance = { theme: "system", collapsed: false };
 try {
   appearance.theme = ["light", "dark", "system"].includes(
@@ -113,6 +116,10 @@ async function api(url, options = {}) {
   }
   const r = await fetch(url, o);
   let data = await r.json().catch(() => ({ detail: "服务暂时不可用" }));
+  if (o.method && o.method !== "GET" && state.user) {
+    clearTimeout(quotaTimer);
+    quotaTimer = setTimeout(refreshSidebarQuota, 100);
+  }
   if (!r.ok)
     throw Error(typeof data.detail === "string" ? data.detail : "请求失败");
   return data;
@@ -165,7 +172,9 @@ function switchAuth() {
 }
 async function boot() {
   try {
-    state.user = await api("/api/me");
+    const user = await api("/api/me");
+    if (state.user?.id !== user.id) state.quota = null;
+    state.user = user;
     const params = new URLSearchParams(location.search),
       order = params.get("order");
     if (
@@ -180,6 +189,8 @@ async function boot() {
     }
     await render();
   } catch (e) {
+    state.user = null;
+    state.quota = null;
     showAuth();
   }
 }
@@ -207,6 +218,49 @@ function icon(name, size = 22) {
   };
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.file}</svg>`;
 }
+function sidebarQuota() {
+  const q = state.quota,
+    minutes = q
+      ? Number(q.balance.minutes).toLocaleString("zh-CN", {
+          maximumFractionDigits: 1,
+        })
+      : "—",
+    mp = q?.remaining_percent.minutes || 0,
+    ap = q?.remaining_percent.tokens || 0,
+    ai = q ? aiPercent(ap) : "—",
+    description = q
+      ? `转写剩余 ${minutes} 分钟，AI 剩余 ${ai}。查看套餐与额度`
+      : "查看套餐与额度";
+  const track = (value, label) =>
+    `<span class="quota-track" role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" ${q ? `aria-valuenow="${value}"` : ""}><i style="width:${value}%"></i></span>`;
+  return `<button id="sidebarQuota" class="sidebar-quota" onclick="go('billing')" aria-label="${description}" title="${description}"><span class="quota-rings" aria-hidden="true"><svg width="36" height="36" viewBox="0 0 36 36"><circle class="quota-ring-track" cx="18" cy="18" r="14"/><circle class="quota-ring-minutes" cx="18" cy="18" r="14" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${100 - mp}"/><circle class="quota-ring-track" cx="18" cy="18" r="8"/><circle class="quota-ring-ai" cx="18" cy="18" r="8" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${100 - ap}"/></svg></span><span class="quota-details"><span class="quota-title">剩余用量${icon("chevron", 14)}</span><span class="quota-resource"><span class="quota-resource-label"><span>转写</span><strong>${minutes}<small> 分钟</small></strong></span>${track(mp, "转写剩余比例")}</span><span class="quota-resource"><span class="quota-resource-label"><span>AI 额度</span><strong>${ai}</strong></span>${track(ap, "AI 剩余比例")}</span></span></button>`;
+}
+function renderSidebarQuota() {
+  const card = $("#sidebarQuota");
+  if (card) {
+    const focused = document.activeElement === card;
+    card.outerHTML = sidebarQuota();
+    if (focused) $("#sidebarQuota").focus({ preventScroll: true });
+  }
+}
+async function refreshSidebarQuota() {
+  if (!state.user) return;
+  const owner = state.user.id;
+  if (quotaPending?.owner === owner) return quotaPending.promise;
+  const pending = { owner };
+  pending.promise = api("/api/quota")
+    .then((data) => {
+      if (state.user?.id !== owner) return;
+      state.quota = data;
+      renderSidebarQuota();
+    })
+    .catch(() => {})
+    .finally(() => {
+      if (quotaPending === pending) quotaPending = null;
+    });
+  quotaPending = pending;
+  return pending.promise;
+}
 function shell() {
   const selected =
     state.page === "meeting"
@@ -214,7 +268,7 @@ function shell() {
       : ["checkout", "purchaseHistory", "usageHistory"].includes(state.page)
         ? "billing"
         : state.page;
-  app.innerHTML = `<div class="shell ${appearance.collapsed ? "sidebar-collapsed" : ""}"><aside class="sidebar"><div class="sidebar-heading"><button class="brand brand-button" onclick="go('home')"><span class="mark"><img src="/static/logo.svg" width="27" height="27" alt=""></span><span class="brand-text">EvidenceFlow</span></button><button id="sidebarToggle" class="collapse-toggle" aria-controls="primaryNav" aria-expanded="${!appearance.collapsed}" aria-label="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" title="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" onclick="toggleSidebar()">${icon("panel", 18)}</button></div><nav class="nav" id="primaryNav" aria-label="主导航">${[
+  app.innerHTML = `<div class="shell ${appearance.collapsed ? "sidebar-collapsed" : ""}"><aside class="sidebar"><div class="sidebar-heading"><button class="brand brand-button" onclick="go('home')"><span class="mark"><img src="/static/logo.svg" width="27" height="27" alt=""></span><span class="brand-text">EvidenceFlow</span></button><button id="sidebarToggle" class="collapse-toggle" aria-controls="primaryNav" aria-expanded="${!appearance.collapsed}" aria-label="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" title="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" onclick="toggleSidebar()"><span class="collapse-label">收起侧栏</span>${icon("panel", 18)}</button></div><nav class="nav" id="primaryNav" aria-label="主导航">${[
     ["home", "home", "开始会议"],
     ["meetings", "history", "会议记录"],
     ["billing", "wallet", "套餐与额度"],
@@ -225,7 +279,8 @@ function shell() {
     )
     .join(
       "",
-    )}</nav><div class="sidebar-note sidebar-bottom">${icon("headphones", 26)}<p>录音 · 转写 · 纪要</p></div></aside><main class="main"><header class="topbar"><div class="crumb"><b>${{ home: "开始会议", meetings: "会议记录", meeting: "会议详情", billing: "套餐与额度", checkout: "确认购买", purchaseHistory: "购买记录", usageHistory: "使用记录" }[state.page] || ""}</b></div><div class="header-actions">${themeControl()}<button class="user account-button" onclick="accountMenu()"><span class="avatar">${esc(state.user.name[0] || "U")}</span><span>${esc(state.user.name)}</span></button></div></header><div class="content" id="content"></div></main></div>`;
+    )}</nav><div class="sidebar-usage">${sidebarQuota()}</div></aside><main class="main"><header class="topbar"><div class="crumb"><b>${{ home: "开始会议", meetings: "会议记录", meeting: "会议详情", billing: "套餐与额度", checkout: "确认购买", purchaseHistory: "购买记录", usageHistory: "使用记录" }[state.page] || ""}</b></div><div class="header-actions">${themeControl()}<button class="user account-button" onclick="accountMenu()"><span class="avatar">${esc(state.user.name[0] || "U")}</span><span>${esc(state.user.name)}</span></button></div></header><div class="content" id="content"></div></main></div>`;
+  refreshSidebarQuota();
 }
 
 function accountMenu() {
@@ -269,12 +324,14 @@ async function logoutAll() {
   if (!confirm("确定退出所有设备？")) return;
   await api("/api/logout-all", { method: "POST" });
   state.user = null;
+  state.quota = null;
   showAuth();
 }
 async function logout() {
   if (state.live || state.startingLive) return toast("请先结束录音");
   await api("/api/logout", { method: "POST" });
   state.user = null;
+  state.quota = null;
   showAuth();
 }
 function tagChips(tags) {
@@ -289,10 +346,9 @@ function meetingRow(m) {
   return `<div class="meeting-item-wrap"><button class="meeting-item" onclick="openMeeting('${m.id}')"><span class="meeting-symbol">${icon("file")}</span><span class="row-main"><span class="row-title">${esc(m.title)}</span><span class="row-sub">${fmt(m.created)} · ${m.recording_count || 0} 条录音${m.duration ? " · " + Math.ceil(m.duration / 60) + " 分钟" : ""}</span></span><span class="badge">${esc(m.status)}</span>${icon("chevron", 17)}</button>${m.tags?.length ? `<div class="meeting-row-tags">${tagChips(m.tags)}</div>` : ""}</div>`;
 }
 async function home() {
-  const [ms, me] = await Promise.all([api("/api/meetings"), api("/api/me")]);
-  state.user = me;
+  const ms = await api("/api/meetings");
   $("#content").innerHTML =
-    `<section class="home-heading"><h1>会议录音</h1></section><div class="start-grid"><section class="start-card upload-start" id="homeDrop"><div class="start-icon">${icon("upload", 28)}</div><h2>上传录音</h2><p>多条录音，存入同一会议。</p><input hidden multiple type="file" id="homeAudio" accept="audio/*,video/*" onchange="uploadFromHome(this.files)"><button class="btn" id="homeUploadButton" onclick="$('#homeAudio').click()">选择文件</button><small>每条不超过 100 MB、2 小时</small></section><section class="start-card live-start"><div class="start-icon">${icon("mic", 28)}</div><h2>实时录入</h2><p>边录音边转写。</p><button class="btn" onclick="newLiveMeeting()">开始录入</button><small>需麦克风权限，并取得参会者同意</small></section></div><div class="home-footnote"><button class="link" onclick="go('billing')">剩余 ${me.balance.minutes} 分钟 · ${me.balance.tokens > 0 ? "AI 额度可用" : "AI 额度已用完"}</button></div><section><div class="section-head"><h2>最近会议</h2><button class="btn light small" onclick="go('meetings')">全部记录</button></div><div class="card meeting-list">${ms.length ? ms.slice(0, 5).map(meetingRow).join("") : empty("暂无会议")}</div></section>`;
+    `<section class="home-heading"><h1>会议录音</h1></section><div class="start-grid"><section class="start-card upload-start" id="homeDrop"><div class="start-icon">${icon("upload", 28)}</div><h2>上传录音</h2><p>多条录音，存入同一会议。</p><input hidden multiple type="file" id="homeAudio" accept="audio/*,video/*" onchange="uploadFromHome(this.files)"><button class="btn" id="homeUploadButton" onclick="$('#homeAudio').click()">选择文件</button><small>每条不超过 100 MB、2 小时</small></section><section class="start-card live-start"><div class="start-icon">${icon("mic", 28)}</div><h2>实时录入</h2><p>边录音边转写。</p><button class="btn" onclick="newLiveMeeting()">开始录入</button><small>需麦克风权限，并取得参会者同意</small></section></div><section><div class="section-head"><h2>最近会议</h2><button class="btn light small" onclick="go('meetings')">全部记录</button></div><div class="card meeting-list">${ms.length ? ms.slice(0, 5).map(meetingRow).join("") : empty("暂无会议")}</div></section>`;
   const drop = $("#homeDrop");
   drop.ondragover = (e) => {
     e.preventDefault();
@@ -1062,6 +1118,13 @@ async function buy(plan) {
     toast(e.message);
   }
 }
+setInterval(() => {
+  if (state.user && !document.hidden) refreshSidebarQuota();
+}, 15000);
+window.addEventListener("focus", () => refreshSidebarQuota());
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshSidebarQuota();
+});
 boot();
 
 async function retryPay(id) {

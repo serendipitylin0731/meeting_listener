@@ -163,3 +163,26 @@ def test_real_provider_usage_fields_drive_token_charge(client,monkeypatch):
     monkeypatch.setenv('DEEPSEEK_API','test-provider-key')
     assert client.post(f'/api/threads/{tid}/messages',json={'text':'概括这场会议'}).status_code==200
     assert client.get('/api/me').json()['balance']['tokens']==2*U-180
+
+
+def test_sidebar_quota_is_scoped_and_tracks_net_use_and_expiry(client,monkeypatch):
+    u=register(client,'sidebar-quota@example.test')
+    with db() as c:
+        purchase(c,u,'sub_lite_1');purchase(c,u,'pack_small')
+        minutes=core.charge(c,u,'minutes',60,'测试转写');core.refund(c,minutes)
+        core.charge(c,u,'tokens',40000,'测试 AI')
+    q=client.get('/api/quota').json()
+    assert q['balance']=={'minutes':150,'tokens':170000}
+    assert q['remaining_percent']=={'minutes':83.3,'tokens':81.0}
+    assert q['ai_remaining_percent']=={'subscription':75.0,'package':100.0}
+    assert 'orders' not in q and 'usage' not in q
+    billing=client.get('/api/billing').json()
+    assert q=={k:billing[k] for k in q}
+    freeze(monkeypatch,datetime(2099,1,1,tzinfo=timezone.utc))
+    assert client.post('/api/login',json={'email':'sidebar-quota@example.test','password':'long-test-password'}).status_code==200
+    assert client.get('/api/quota').json()['remaining_percent']=={'minutes':100.0,'tokens':100.0}
+    register(client,'sidebar-empty@example.test')
+    assert client.get('/api/quota').json()['balance']=={'minutes':0,'tokens':0}
+    assert client.get('/api/quota').json()['remaining_percent']=={'minutes':0,'tokens':0}
+    client.post('/api/logout')
+    assert client.get('/api/quota').status_code==401

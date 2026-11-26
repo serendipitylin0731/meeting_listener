@@ -531,11 +531,11 @@ def add_task(mid:str,d:Text,u=Depends(user)):
 
 @app.get('/api/billing')
 def billing(u=Depends(user)):
-    from .core import balance_breakdown
+    from .core import quota_overview
     from .catalog import order_plan
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
-        total=balance(c,u['id']); breakdown=balance_breakdown(c,u['id'])
+        quota=quota_overview(c,u['id'])
         orders=rows(c.execute('SELECT * FROM orders WHERE user_id=? ORDER BY created DESC LIMIT 100',(u['id'],)))
         for order in orders:
             plan=order_plan(order)
@@ -552,12 +552,13 @@ def billing(u=Depends(user)):
             plan=order_plan(order);order['plan_name']=plan['name']
             order['monthly_minutes']=plan['minutes'];order['monthly_tokens']=token_quota(plan)
             order['active']=order['subscription_start']<=now()<order['subscription_end']
-        ai_percent={}
-        for kind in ('subscription','package'):
-            left=breakdown[kind]['tokens']
-            spent=c.execute("SELECT COALESCE(SUM(a.amount),0) FROM usage_allocations a JOIN usage u ON u.id=a.usage_id JOIN entitlements e ON e.id=a.entitlement_id WHERE e.user_id=? AND e.kind=? AND e.expires>? AND u.kind='tokens'",(u['id'],kind,now())).fetchone()[0]
-            ai_percent[kind]=min(100,round(left/(left+spent)*100,1)) if left+spent else 0
-        return {'plans':PLANS,'payment_enabled':enabled(),'payment_sandbox':sandbox_mode(),'balance':total,'balance_breakdown':breakdown,'ai_remaining_percent':ai_percent,'subscriptions':subscriptions,'entitlements':entitlements,'orders':orders,'usage':rows(c.execute('SELECT u.*,COALESCE(r.amount,0) AS refunded FROM usage u LEFT JOIN usage_refunds r ON r.usage_id=u.id WHERE u.user_id=? ORDER BY u.created DESC LIMIT 100',(u['id'],)))}
+        return {'plans':PLANS,'payment_enabled':enabled(),'payment_sandbox':sandbox_mode(),**quota,'subscriptions':subscriptions,'entitlements':entitlements,'orders':orders,'usage':rows(c.execute('SELECT u.*,COALESCE(r.amount,0) AS refunded FROM usage u LEFT JOIN usage_refunds r ON r.usage_id=u.id WHERE u.user_id=? ORDER BY u.created DESC LIMIT 100',(u['id'],)))}
+
+@app.get('/api/quota')
+def quota(u=Depends(user)):
+    from .core import quota_overview
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE');return quota_overview(c,u['id'])
 @app.post('/api/orders')
 def create_order(d:Order,u=Depends(user)):
     if d.plan not in PLANS: raise HTTPException(400,'套餐不存在')
