@@ -8,8 +8,10 @@ const state = {
   auth: "login",
   tab: "summary",
   quota: null,
-  organizationId: null,
-  organizations: [],
+  recordingId: null,
+  recordingTab: "summary",
+  chatOpen: true,
+  chatDrafts: {},
 };
 let quotaPending = null,
   quotaTimer = null;
@@ -173,6 +175,7 @@ function switchAuth() {
   showAuth();
 }
 async function boot() {
+  if (location.hash.startsWith("#share=")) {try{return await openShared(decodeURIComponent(location.hash.slice(7)))}catch(e){app.innerHTML=`<main class="shared-view"><h1>分享不可用</h1><p>${esc(e.message)}</p><button class="btn" onclick="location.assign('/')">返回</button></main>`;return;}}
   try {
     const user = await api("/api/me");
     if (state.user?.id !== user.id) state.quota = null;
@@ -189,6 +192,8 @@ async function boot() {
       await refreshOrder(order);
       return;
     }
+    const mid=params.get("meeting"),rid=params.get("recording");
+    if(/^[a-f0-9]{32}$/.test(mid||"")) {state.meeting=mid;state.page="meeting";state.tab="recordings";if(/^[a-f0-9]{32}$/.test(rid||"")){state.recordingId=rid;state.page="recording";}}
     await render();
   } catch (e) {
     state.user = null;
@@ -222,25 +227,10 @@ function icon(name, size = 22) {
   };
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.file}</svg>`;
 }
-function scoped(url) {
-  return state.organizationId
-    ? url +
-        (url.includes("?") ? "&" : "?") +
-        "organization_id=" +
-        encodeURIComponent(state.organizationId)
-    : url;
-}
-function setOrganization(id) {
-  id = id || null;
-  if (state.organizationId !== id) {
-    state.organizationId = id;
-    state.quota = null;
-    state.billingKind = null;
-  }
-}
-const points = (tokens) =>
-  Number(tokens / 1000).toLocaleString("zh-CN", { maximumFractionDigits: 3 });
+function scoped(url) { return url; }
 function sidebarQuota() {
+  if (state.user?.developer) return `<button id="sidebarQuota" class="sidebar-quota" onclick="go('billing')" title="开发者 · 无限额度">${icon("spark",25)}<span class="quota-details"><strong>开发者</strong><span>转写 ∞ · AI ∞</span></span></button>`;
+  if (state.user?.developer) return `<button id="sidebarQuota" class="sidebar-quota" onclick="go('billing')" title="开发者 · 无限额度">${icon("spark",25)}<span class="quota-details"><strong>开发者</strong><span>转写 ∞ · AI ∞</span></span></button>`;
   const q = state.quota,
     sub = q?.display_bucket === "subscription",
     bucket = q?.display_bucket || "package",
@@ -256,13 +246,13 @@ function sidebarQuota() {
       : "—",
     mp = q?.bucket_percent.subscription.minutes || 0,
     ap = q?.ai_remaining_percent.subscription || 0,
-    description = `${state.organizationId ? "企业" : "个人"}${sub ? "订阅" : "额度包"}：${minutes} 分钟，${ai} 积分；查看套餐`;
+    description = `${sub ? "订阅" : "额度包"}：${minutes} 分钟，${ai} 积分；查看套餐`;
   const track = (v, label) =>
     `<span class="quota-track" role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${v}"><i style="width:${v}%"></i></span>`;
   const ring = sub
     ? `<svg width="36" height="36" viewBox="0 0 36 36"><circle class="quota-ring-track" cx="18" cy="18" r="14"/><circle class="quota-ring-minutes" cx="18" cy="18" r="14" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${100 - mp}"/><circle class="quota-ring-track" cx="18" cy="18" r="8"/><circle class="quota-ring-ai" cx="18" cy="18" r="8" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${100 - ap}"/></svg>`
     : icon("wallet", 25);
-  return `<button id="sidebarQuota" class="sidebar-quota" onclick="go('billing')" aria-label="${description}" title="${description}"><span class="quota-rings ${sub ? "" : "quota-absolute"}" aria-hidden="true">${ring}</span><span class="quota-details"><span class="quota-title">${state.organizationId ? "企业 · " : ""}${sub ? "本期订阅" : "按量额度包"}${icon("chevron", 14)}</span><span class="quota-resource"><span class="quota-resource-label"><span>转写</span><strong>${minutes}<small> 分钟</small></strong></span>${sub ? track(mp, "订阅转写剩余比例") : ""}</span><span class="quota-resource"><span class="quota-resource-label"><span>AI</span><strong>${ai}<small> 积分</small></strong></span>${sub ? track(ap, "订阅 AI 剩余比例") : ""}</span></span></button>`;
+  return `<button id="sidebarQuota" class="sidebar-quota" onclick="go('billing')" aria-label="${description}" title="${description}"><span class="quota-rings ${sub ? "" : "quota-absolute"}" aria-hidden="true">${ring}</span><span class="quota-details"><span class="quota-title">${sub ? "本期订阅" : "按量额度包"}${icon("chevron", 14)}</span><span class="quota-resource"><span class="quota-resource-label"><span>转写</span><strong>${minutes}<small> 分钟</small></strong></span>${sub ? track(mp, "订阅转写剩余比例") : ""}</span><span class="quota-resource"><span class="quota-resource-label"><span>AI</span><strong>${ai}<small> 积分</small></strong></span>${sub ? track(ap, "订阅 AI 剩余比例") : ""}</span></span></button>`;
 }
 
 function renderSidebarQuota() {
@@ -275,12 +265,12 @@ function renderSidebarQuota() {
 }
 async function refreshSidebarQuota() {
   if (!state.user) return;
-  const owner = state.user.id + ":" + (state.organizationId || "");
+  const owner = state.user.id;
   if (quotaPending?.owner === owner) return quotaPending.promise;
   const pending = { owner };
   pending.promise = api(scoped("/api/quota"))
     .then((data) => {
-      if (state.user?.id + ":" + (state.organizationId || "") !== owner) return;
+      if (state.user?.id !== owner) return;
       state.quota = data;
       renderSidebarQuota();
     })
@@ -292,19 +282,12 @@ async function refreshSidebarQuota() {
   return pending.promise;
 }
 function shell() {
-  const selected =
-    state.page === "meeting"
-      ? state.organizationId
-        ? "enterprise"
-        : "meetings"
-      : ["checkout", "purchaseHistory", "usageHistory"].includes(state.page)
-        ? "billing"
-        : state.page;
+  const selected = ["meeting", "recording"].includes(state.page) ? "meetings" : ["checkout", "purchaseHistory", "usageHistory"].includes(state.page) ? "billing" : state.page;
   app.innerHTML = `<div class="shell ${appearance.collapsed ? "sidebar-collapsed" : ""}"><aside class="sidebar"><div class="sidebar-heading"><button class="brand brand-button" onclick="go('home')"><span class="mark"><img src="/static/logo.svg" width="27" height="27" alt=""></span><span class="brand-text">EvidenceFlow</span></button><button id="sidebarToggle" class="collapse-toggle" aria-controls="primaryNav" aria-expanded="${!appearance.collapsed}" aria-label="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" title="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" onclick="toggleSidebar()"><span class="collapse-label">收起侧栏</span>${icon("panel", 18)}</button></div><nav class="nav" id="primaryNav" aria-label="主导航">${[
     ["home", "home", "开始会议"],
     ["meetings", "history", "会议记录"],
-    ["enterprise", "workspace", "企业录音区"],
     ["billing", "wallet", "套餐与额度"],
+    ...(state.user.developer ? [["admin", "workspace", "用户管理"]] : []),
   ]
     .map(
       ([p, i, n]) =>
@@ -312,7 +295,7 @@ function shell() {
     )
     .join(
       "",
-    )}</nav><div class="sidebar-usage">${sidebarQuota()}</div></aside><main class="main"><header class="topbar"><div class="crumb"><b>${{ home: "开始会议", meetings: "会议记录", meeting: "会议详情", enterprise: "企业录音区", billing: "套餐与额度", checkout: "确认购买", purchaseHistory: "购买记录", usageHistory: "使用记录" }[state.page] || ""}</b></div><div class="header-actions">${themeControl()}<button class="user account-button" onclick="accountMenu()"><span class="avatar">${esc(state.user.name[0] || "U")}</span><span>${esc(state.user.name)}</span></button></div></header><div class="content" id="content"></div></main></div>`;
+    )}</nav><div class="sidebar-usage">${sidebarQuota()}</div></aside><main class="main"><header class="topbar"><div class="crumb"><b>${{ home: "开始会议", meetings: "会议记录", meeting: "会议详情", recording: "录音详情", admin: "用户管理", billing: "套餐与额度", checkout: "确认购买", purchaseHistory: "购买记录", usageHistory: "使用记录" }[state.page] || ""}</b></div><div class="header-actions">${themeControl()}<button class="user account-button" onclick="accountMenu()"><span class="avatar">${esc(state.user.name[0] || "U")}</span><span>${esc(state.user.name)}</span></button></div></header><div class="content" id="content"></div></main></div>`;
   refreshSidebarQuota();
 }
 
@@ -332,7 +315,8 @@ async function render() {
   try {
     if (state.page === "home") await home();
     if (state.page === "meetings") await meetings();
-    if (state.page === "enterprise") await enterprise();
+    if (state.page === "admin") await adminUsers();
+    if (state.page === "recording") await recordingDetail();
     if (state.page === "meeting") await meeting();
 
     if (state.page === "billing") await billing();
@@ -349,9 +333,9 @@ async function go(p) {
     toast("请先结束录音");
     return;
   }
-  if (["home", "meetings"].includes(p)) setOrganization(null);
   state.page = p;
   state.meeting = null;
+  history.replaceState(null,"",location.pathname);
   await render();
 }
 async function logoutAll() {
@@ -360,7 +344,6 @@ async function logoutAll() {
   await api("/api/logout-all", { method: "POST" });
   state.user = null;
   state.quota = null;
-  state.organizationId = null;
   showAuth();
 }
 async function logout() {
@@ -368,7 +351,6 @@ async function logout() {
   await api("/api/logout", { method: "POST" });
   state.user = null;
   state.quota = null;
-  state.organizationId = null;
   showAuth();
 }
 function tagChips(tags) {
@@ -382,123 +364,10 @@ function tagChips(tags) {
 function meetingRow(m) {
   return `<div class="meeting-item-wrap"><button class="meeting-item" onclick="openMeeting('${m.id}')"><span class="meeting-symbol">${icon("file")}</span><span class="row-main"><span class="row-title">${esc(m.title)}</span><span class="row-sub">${fmt(m.created)} · ${m.recording_count || 0} 条录音${m.duration ? " · " + Math.ceil(m.duration / 60) + " 分钟" : ""}</span></span><span class="badge">${esc(m.status)}</span>${icon("chevron", 17)}</button>${m.tags?.length ? `<div class="meeting-row-tags">${tagChips(m.tags)}</div>` : ""}</div>`;
 }
-async function enterprise() {
-  state.organizations = await api("/api/organizations");
-  if (!state.organizations.some((o) => o.id === state.organizationId))
-    setOrganization(state.organizations[0]?.id);
-  const o = state.organizations.find((o) => o.id === state.organizationId);
-  const actions = `<div class="controls">${button("创建企业", "createEnterprise()")}${button("加入企业", "joinEnterprise()")}</div>`;
-  if (!o) {
-    $("#content").innerHTML =
-      head("", "企业录音区", "", actions) + empty("创建企业或使用邀请码加入。");
-    renderSidebarQuota();
-    refreshSidebarQuota();
-    return;
-  }
-  const admin = ["owner", "admin"].includes(o.role);
-  state.historyMeetings = await api(scoped("/api/meetings"));
-  const tags = [
-    ...new Set(state.historyMeetings.flatMap((m) => m.tags || [])),
-  ].sort();
-  $("#content").innerHTML =
-    head("", "企业录音区", "", actions) +
-    `<div class="card enterprise-toolbar"><div class="field"><label>当前企业</label><select aria-label="当前企业" onchange="selectEnterprise(this.value)">${state.organizations.map((x) => `<option value="${x.id}" ${x.id === o.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div><div class="controls">${button("成员", "enterpriseMembers()")}${admin ? button("邀请成员", "inviteEnterpriseMember()") : ""}${button("企业套餐", "go('billing')")}</div></div><div class="section-head"><h2>共享会议</h2><div class="controls">${button("上传录音", "$('#enterpriseFiles').click()", "")}${button("实时录入", "newLiveMeeting()")}${button("新建会议", "newMeeting()")}</div></div><input id="enterpriseFiles" type="file" multiple accept="audio/*,video/*" hidden onchange="uploadFromHome(this.files)"><div class="history-toolbar"><div class="search-field">${icon("search", 18)}<input id="historySearch" aria-label="搜索企业会议" placeholder="搜索会议" oninput="filterHistory()"></div><select id="historyTag" aria-label="筛选企业标签" onchange="state.historyTag=this.value;filterHistory()"><option value="">全部标签</option>${tags.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("")}</select></div><div class="card meeting-list" id="historyList"></div><p class="module-note">成员可协作录音、转写、纪要和任务；AI 对话仅自己可见。</p>`;
-  state.historyTag = "";
-  filterHistory();
-  renderSidebarQuota();
-  refreshSidebarQuota();
-}
-async function selectEnterprise(id) {
-  if (state.live) return toast("请先结束录音");
-  setOrganization(id);
-  await render();
-}
-function createEnterprise() {
-  modal(
-    "创建企业",
-    field("企业名称", "name", "企业名称"),
-    async (f) => {
-      const o = await api("/api/organizations", {
-        method: "POST",
-        body: { name: f.get("name") },
-      });
-      setOrganization(o.id);
-      state.page = "enterprise";
-      await render();
-    },
-    "创建",
-  );
-}
-function joinEnterprise() {
-  modal(
-    "加入企业",
-    field("邀请码", "token", "输入邀请码"),
-    async (f) => {
-      const o = await api("/api/organizations/join", {
-        method: "POST",
-        body: { token: f.get("token") },
-      });
-      setOrganization(o.id);
-      state.page = "enterprise";
-      await render();
-    },
-    "加入",
-  );
-}
-async function enterpriseMembers() {
-  try {
-    const list = await api(
-        `/api/organizations/${state.organizationId}/members`,
-      ),
-      org = state.organizations.find((o) => o.id === state.organizationId),
-      admin = ["owner", "admin"].includes(org?.role);
-    modal(
-      "企业成员",
-      list
-        .map(
-          (x) =>
-            `<div class="row"><div class="row-main"><strong>${esc(x.name)}</strong><p class="row-sub">${x.role === "owner" ? "创建者" : x.role === "admin" ? "管理员" : "成员"}</p></div>${x.role !== "owner" && (admin || x.id === state.user.id) ? `<button type="button" class="btn danger small" onclick="removeEnterpriseMember('${x.id}')">${x.id === state.user.id ? "退出" : "移除"}</button>` : ""}</div>`,
-        )
-        .join(""),
-      async () => {},
-      "关闭",
-    );
-  } catch (e) {
-    toast(e.message);
-  }
-}
-async function removeEnterpriseMember(id) {
-  if (!confirm("确定退出或移除该成员？")) return;
-  try {
-    await api(`/api/organizations/${state.organizationId}/members/${id}`, {
-      method: "DELETE",
-    });
-    document.querySelector(".modal-wrap")?.remove();
-    await enterprise();
-  } catch (e) {
-    toast(e.message);
-  }
-}
-async function inviteEnterpriseMember() {
-  try {
-    const result = await api(
-      `/api/organizations/${state.organizationId}/invites`,
-      { method: "POST" },
-    );
-    modal(
-      "邀请成员",
-      `<p class="subtitle">邀请码有效期 3 天，仅可使用一次。</p><div class="field"><input aria-label="企业邀请码" readonly value="${esc(result.token)}" onclick="this.select()"></div><p class="subtitle">将邀请码发给成员，由对方使用自己的账号加入。</p>`,
-      async () => {},
-      "关闭",
-    );
-  } catch (e) {
-    toast(e.message);
-  }
-}
 async function home() {
   const ms = await api(scoped("/api/meetings"));
   $("#content").innerHTML =
-    `<section class="home-heading"><h1>会议录音</h1></section><div class="start-grid"><section class="start-card upload-start" id="homeDrop"><div class="start-icon">${icon("upload", 28)}</div><h2>上传录音</h2><p>多条录音，存入同一会议。</p><input hidden multiple type="file" id="homeAudio" accept="audio/*,video/*" onchange="uploadFromHome(this.files)"><button class="btn" id="homeUploadButton" onclick="$('#homeAudio').click()">选择文件</button><small>每条不超过 100 MB、2 小时</small></section><section class="start-card live-start"><div class="start-icon">${icon("mic", 28)}</div><h2>实时录入</h2><p>边录音边转写。</p><button class="btn" onclick="newLiveMeeting()">开始录入</button><small>需麦克风权限，并取得参会者同意</small></section></div><section><div class="section-head"><h2>最近会议</h2><button class="btn light small" onclick="go('meetings')">全部记录</button></div><div class="card meeting-list">${ms.length ? ms.slice(0, 5).map(meetingRow).join("") : empty("暂无会议")}</div></section>`;
+    `<section class="home-heading"><h1>会议录音</h1><button class="btn light" onclick="redeemShareModal()">打开分享</button></section><div class="start-grid"><section class="start-card upload-start" id="homeDrop"><div class="start-icon">${icon("upload", 28)}</div><h2>上传录音</h2><p>多条录音，存入同一会议。</p><input hidden multiple type="file" id="homeAudio" accept="audio/*,video/*" onchange="uploadFromHome(this.files)"><button class="btn" id="homeUploadButton" onclick="$('#homeAudio').click()">选择文件</button><small>每条不超过 100 MB、2 小时</small></section><section class="start-card live-start"><div class="start-icon">${icon("mic", 28)}</div><h2>实时录入</h2><p>边录音边转写。</p><button class="btn" onclick="newLiveMeeting()">开始录入</button><small>需麦克风权限，并取得参会者同意</small></section></div><section><div class="section-head"><h2>最近会议</h2><button class="btn light small" onclick="go('meetings')">全部记录</button></div><div class="card meeting-list">${ms.length ? ms.slice(0, 5).map(meetingRow).join("") : empty("暂无会议")}</div></section>`;
   const drop = $("#homeDrop");
   drop.ondragover = (e) => {
     e.preventDefault();
@@ -532,7 +401,6 @@ async function uploadFromHome(files) {
             method: "POST",
             body: {
               title: f.get("title"),
-              organization_id: state.organizationId,
             },
           })
         ).id;
@@ -585,7 +453,6 @@ async function newLiveMeeting() {
             method: "POST",
             body: {
               title: f.get("title"),
-              organization_id: state.organizationId,
             },
           })
         ).id;
@@ -601,7 +468,7 @@ async function meetings() {
     ...new Set(state.historyMeetings.flatMap((m) => m.tags || [])),
   ].sort();
   $("#content").innerHTML =
-    head("", "会议记录", "", button("新建会议", "newMeeting()", "")) +
+    head("", "会议记录", "", `<div class="controls">${button("打开分享", "redeemShareModal()")}${`<div class="controls">${button("打开分享","enterShare()")}${button("新建会议", "newMeeting()", "")}</div>`}</div>`) +
     `<div class="history-toolbar"><div class="search-field">${icon("search", 18)}<input id="historySearch" aria-label="搜索会议" placeholder="搜索会议" oninput="filterHistory()"></div><select id="historyTag" aria-label="筛选标签" onchange="state.historyTag=this.value;filterHistory()"><option value="">全部标签</option>${tags.map((t) => `<option value="${esc(t)}" ${state.historyTag === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div><div class="card meeting-list" id="historyList"></div>`;
   if (!tags.includes(state.historyTag)) state.historyTag = "";
   filterHistory();
@@ -620,9 +487,7 @@ function filterHistory() {
 }
 async function filterTag(tag) {
   state.historyTag = tag;
-  if (state.organizationId) {
-    await go("enterprise");
-  } else await go("meetings");
+  await go("meetings");
 }
 function newMeeting() {
   modal(
@@ -631,7 +496,7 @@ function newMeeting() {
     async (f) => {
       const m = await api("/api/meetings", {
         method: "POST",
-        body: { title: f.get("title"), organization_id: state.organizationId },
+        body: { title: f.get("title") },
       });
       await openMeeting(m.id);
     },
@@ -640,7 +505,7 @@ function newMeeting() {
 }
 
 function goRecords() {
-  return go(state.organizationId ? "enterprise" : "meetings");
+  return go("meetings");
 }
 async function openMeeting(mid) {
   if (state.live || state.startingLive) {
@@ -648,6 +513,7 @@ async function openMeeting(mid) {
     return;
   }
   state.meeting = mid;
+  history.replaceState(null,"", "?meeting="+mid);
   state.page = "meeting";
   state.tab = "recordings";
   state.selectedRecordingId = null;
@@ -660,11 +526,6 @@ async function meeting() {
   if (!mid) return;
   const m = await api(`/api/meetings/${mid}`);
   if (state.meeting !== mid || state.page !== "meeting") return;
-  if ((m.organization_id || null) !== state.organizationId) {
-    setOrganization(m.organization_id);
-    await render();
-    return;
-  }
   state.currentMeeting = m;
   const rs = m.recordings || [];
   const audio = rs.filter((r) => r.has_audio);
@@ -675,19 +536,17 @@ async function meeting() {
     "",
     esc(m.title),
     `${fmt(m.created)} · ${rs.length} 条录音`,
-    `<div class="controls">${button("返回记录", "goRecords()")}${button("合并到…", "mergeMeeting()")}${button("删除", "deleteMeeting()", "danger small")}</div>`,
+    `<div class="controls">${button("返回记录", "goRecords()")}${button("分享", "shareMeeting()")}${button("合并到…", "mergeMeeting()")}${button("删除", "deleteMeeting()", "danger small")}</div>`,
   );
   if (m.error)
     html += `<div class="notice meeting-notice">${esc(m.error)}</div>`;
   if (m.summary_stale && m.summary)
     html +=
       '<div class="notice meeting-notice">录音有更新，纪要待重新整理。</div>';
-  html += `<div class="detail-grid"><section><div class="tabs meeting-tabs" role="tablist">${[
+  html += `<div class="meeting-stage"><section class="meeting-main"><div class="tabs meeting-tabs" role="tablist">${[
     ["recordings", "录音"],
     ["transcript", "逐字稿"],
     ["summary", "纪要"],
-    ["chat", "AI 问答"],
-    ["tasks", "任务"],
   ]
     .map(
       ([t, n]) =>
@@ -703,7 +562,7 @@ async function meeting() {
         )
         .map(
           (r) =>
-            `<article class="recording-card"><div class="recording-card-head"><div class="row-main"><strong>${esc(r.title)}</strong><div class="row-sub">${r.source_type === "live" ? "实时录入" : "上传文件"} · ${esc(r.status)}${r.duration ? " · " + Math.ceil(r.duration / 60) + " 分钟" : ""}</div></div><button class="btn light small" onclick="editRecording('${r.id}')">名称 / 标签</button></div><div class="recording-tags">${tagChips(r.tags) || '<span class="muted small-copy">暂无标签</span>'}</div>${r.error ? `<p class="notice">${esc(r.error)}</p>` : ""}${state.live?.recording === r.id ? `<div id="liveText" class="live-transcript" style="white-space:pre-wrap">${esc(r.live_text || "等待语音…")}</div>` : r.live_text ? `<details class="live-text-details"><summary>实时录入文字</summary><p>${esc(r.live_text)}</p></details>` : ""}<div class="controls recording-buttons">${r.has_audio ? button("播放", `selectRecording('${r.id}',true)`, "light small") : ""}${r.has_audio && r.transcript_kind !== "final" && r.status !== "处理中" ? button(r.transcript_kind === "live" ? "精确转写" : "转写", `transcribe('${r.id}')`, "small") : ""}${r.status === "处理中" ? '<span class="badge">转写中</span>' : ""}${button("移到…", `moveRecording('${r.id}')`, "light small")}${button("删除", `deleteRecording('${r.id}')`, "danger small")}</div></article>`,
+            `<article class="recording-card"><div class="recording-card-head"><div class="row-main"><button class="link recording-title" onclick="openRecording('${r.id}')">${esc(r.title)}</button><div class="row-sub">${r.source_type === "live" ? "实时录入" : "上传文件"} · ${esc(r.status)}${r.duration ? " · " + Math.ceil(r.duration / 60) + " 分钟" : ""}</div></div><button class="btn light small" onclick="editRecording('${r.id}')">名称 / 标签</button></div><div class="recording-tags">${tagChips(r.tags) || '<span class="muted small-copy">暂无标签</span>'}</div>${r.error ? `<p class="notice">${esc(r.error)}</p>` : ""}${state.live?.recording === r.id ? `<div id="liveText" class="live-transcript" style="white-space:pre-wrap">${esc(r.live_text || "等待语音…")}</div>` : r.live_text ? `<details class="live-text-details"><summary>实时录入文字</summary><p>${esc(r.live_text)}</p></details>` : ""}<div class="controls recording-buttons">${r.has_audio ? button("播放", `selectRecording('${r.id}',true)`, "light small") : ""}${r.has_audio && r.transcript_kind !== "final" && r.status !== "处理中" ? button(r.transcript_kind === "live" ? "精确转写" : "转写", `transcribe('${r.id}')`, "small") : ""}${r.status === "处理中" ? '<span class="badge">转写中</span>' : ""}${button("查看内容", `openRecording('${r.id}')`, "light small")}${button("移到…", `moveRecording('${r.id}')`, "light small")}${button("删除", `deleteRecording('${r.id}')`, "danger small")}</div></article>`,
         )
         .join("") ||
       empty(rs.length ? "暂无匹配的录音" : "上传文件或开始实时录入。")
@@ -721,16 +580,12 @@ async function meeting() {
     );
     html += `<div class="field"><select aria-label="选择转写来源" onchange="state.transcriptRecording=this.value;meeting()"><option value="">全部录音</option>${rs.map((r) => `<option value="${r.id}" ${state.transcriptRecording === r.id ? "selected" : ""}>${esc(r.title)}</option>`).join("")}</select></div><div class="field"><input aria-label="搜索转写" placeholder="搜索发言" oninput="filterSegments(this.value)"></div><div class="transcript">${segs.map((s) => `<div class="segment" data-search="${esc((s.speaker + " " + s.text).toLowerCase())}"><div class="segment-meta"><button class="link timestamp" onclick="seek(${s.start_ms},'${s.recording_id || ""}')">${time(s.start_ms)}</button><span>${esc(s.recording_title || "录音")}</span><b>${esc(s.speaker)}</b><button class="link" onclick="editSegment('${s.id}')">校对</button></div><p>${esc(s.text)}</p></div>`).join("") || empty("暂无转写")}</div>`;
   }
-  if (state.tab === "tasks")
-    html += `<div class="document-toolbar"><strong>任务</strong>${button("添加", "newTask()", "light small")}</div>${m.tasks.length ? m.tasks.map(taskRow).join("") : empty("暂无任务")}`;
-  if (state.tab === "chat") html += '<div class="loading-inline">加载中…</div>';
-  html += `</div></section><aside class="stack meeting-aside"><div class="card"><h3>录音播放</h3>${audio.length ? `<select aria-label="选择播放录音" onchange="selectRecording(this.value)">${audio.map((r) => `<option value="${r.id}" ${r.id === state.selectedRecordingId ? "selected" : ""}>${esc(r.title)}</option>`).join("")}</select><audio class="audio" id="audio" controls preload="metadata" src="/api/recordings/${selected.id}/audio"></audio>` : '<p class="subtitle">暂无已保存的音频</p>'}</div><div class="card"><h3>会议纪要</h3>${m.summary_state === "queued" ? '<button class="btn full" disabled>生成中…</button>' : button("生成纪要", "summarize()", "full")}<p class="module-note">使用全部录音的转写。</p></div></aside></div>`;
+  html += `</div><div class="card audio-panel"><h3>录音播放</h3>${audio.length ? `<select aria-label="选择播放录音" onchange="selectRecording(this.value)">${audio.map((r) => `<option value="${r.id}" ${r.id === state.selectedRecordingId ? "selected" : ""}>${esc(r.title)}</option>`).join("")}</select><audio class="audio" id="audio" controls preload="metadata" src="/api/recordings/${selected.id}/audio"></audio>` : '<p class="subtitle">暂无音频</p>'}${m.segments.length ? button("整理全部录音纪要", "summarize()", "light small") : ""}</div></section>${chatDrawer()}</div>`;
   $("#content").innerHTML = html;
-  if (state.tab === "chat") await meetingChat(m);
+  await meetingChat(m);
   if (
     (rs.some((r) => r.status === "处理中") || m.summary_state === "queued") &&
-    !state.live &&
-    state.tab !== "chat"
+    !state.live && !state.chatBusy
   ) {
     clearTimeout(state.meetingTimer);
     state.meetingTimer = setTimeout(() => {
@@ -764,7 +619,7 @@ function editRecording(id) {
         method: "PUT",
         body: { title: f.get("title"), tags: f.get("tags").split(/[,，]/) },
       });
-      await meeting();
+      await refreshMeetingView();
     },
     "保存",
   );
@@ -825,9 +680,10 @@ async function meetingChat(m) {
   if (!threads.some((t) => t.id === id)) id = threads[0]?.id;
   state.meetingThreads[m.id] = id || null;
   const t = id ? await api(`/api/threads/${id}`) : null;
-  if (state.meeting !== m.id || state.tab !== "chat") return;
-  $("#meetingBody").innerHTML =
-    `<div class="document-toolbar"><div><strong>会议问答</strong></div><div class="controls">${threads.length ? `<select class="thread-picker" aria-label="选择会议对话" onchange="selectMeetingThread(this.value)">${threads.map((x) => `<option value="${x.id}" ${x.id === id ? "selected" : ""}>${esc(x.title)}</option>`).join("")}</select>` : ""}${button("新对话", "newMeetingThread()", "light small")}</div></div><div class="chat" id="meetingChatLog">${t?.messages.length ? t.messages.map((x) => `<div class="bubble ${x.role}">${x.role === "assistant" ? renderSummary(x.content, m.segments) : esc(x.content)}</div>`).join("") : `<div class="document-empty compact">${icon("spark", 28)}<h3>暂无对话</h3><p>${m.segments.length ? "输入会议问题。" : "请先转写或实时录入。"}</p></div>`}</div>${(t?.proposals || []).map((p) => `<div class="notice">待确认的纪要修改建议<div class="summary">${esc(p.content)}</div>${button("确认应用", `applyMeetingProposal('${p.id}')`, "small")}</div>`).join("")}<form id="meetingChatForm" class="meeting-chat-form"><textarea name="text" rows="3" maxlength="4000" placeholder="输入会议问题或纪要修改要求" aria-label="会议问题" required ${m.segments.length ? "" : "disabled"}></textarea><div class="controls"><button class="btn" ${m.segments.length ? "" : "disabled"}>发送问题</button><button type="button" class="btn light" onclick="proposeMeeting()" ${m.summary ? "" : "disabled"}>建议修改纪要</button><span class="muted small-copy">按实际 AI 用量结算</span></div></form>`;
+  if (state.meeting !== m.id || !$("#chatBody")) return;
+  $("#chatBody").innerHTML =
+    `<div class="document-toolbar"><div><strong>当前会议</strong></div><div class="controls">${threads.length ? `<select class="thread-picker" aria-label="选择会议对话" onchange="selectMeetingThread(this.value)">${threads.map((x) => `<option value="${x.id}" ${x.id === id ? "selected" : ""}>${esc(x.title)}</option>`).join("")}</select>` : ""}${button("新对话", "newMeetingThread()", "light small")}</div></div><div class="chat" id="meetingChatLog">${t?.messages.length ? t.messages.map((x) => `<div class="bubble ${x.role}">${x.role === "assistant" ? renderSummary(x.content, m.segments) : esc(x.content)}</div>`).join("") : `<div class="document-empty compact">${icon("spark", 28)}<h3>暂无对话</h3><p>${m.segments.length ? "输入会议问题。" : "请先转写或实时录入。"}</p></div>`}</div>${(t?.proposals || []).map((p) => `<div class="notice">待确认的纪要修改建议<div class="summary">${esc(p.content)}</div>${button("确认应用", `applyMeetingProposal('${p.id}')`, "small")}</div>`).join("")}<form id="meetingChatForm" class="meeting-chat-form"><textarea name="text" oninput="state.chatDrafts[state.meeting]=this.value" rows="3" maxlength="4000" placeholder="输入会议问题或纪要修改要求" aria-label="会议问题" required ${m.segments.length ? "" : "disabled"}></textarea><div class="controls"><button class="btn" ${m.segments.length ? "" : "disabled"}>发送问题</button><button type="button" class="btn light" onclick="proposeMeeting()" ${m.summary ? "" : "disabled"}>建议修改纪要</button><span class="muted small-copy">按实际 AI 用量结算</span></div></form>`;
+  $("#meetingChatForm textarea").value=state.chatDrafts[m.id] || "";
   $("#meetingChatForm").onsubmit = sendMeetingChat;
   const box = $("#meetingChatLog");
   box.scrollTop = box.scrollHeight;
@@ -871,18 +727,21 @@ async function newMeetingThread() {
 async function sendMeetingChat(e) {
   e.preventDefault();
   const btn = e.submitter;
+  if (state.chatBusy) return;
   btn.disabled = true;
+  state.chatBusy = true;
   try {
     const id = await ensureMeetingThread();
     await api(`/api/threads/${id}/messages`, {
       method: "POST",
       body: { text: e.target.elements.text.value },
     });
+    state.chatDrafts[state.meeting]="";
     await meetingChat(state.currentMeeting);
   } catch (err) {
     toast(err.message);
     btn.disabled = false;
-  }
+  } finally { state.chatBusy=false; }
 }
 async function proposeMeeting() {
   const text = $("#meetingChatForm textarea")?.value.trim();
@@ -903,7 +762,7 @@ async function applyMeetingProposal(id) {
   try {
     await api(`/api/proposals/${id}/apply`, { method: "POST" });
     toast("修改已保存到会议纪要");
-    await meeting();
+    await refreshMeetingView();
   } catch (e) {
     toast(e.message);
   }
@@ -948,13 +807,12 @@ function renderSummary(content, segments) {
   );
 }
 async function showEvidence(id) {
+  if(state.shared) {const seg=state.sharedMeeting.segments.find(x=>x.id.startsWith(id));if(seg)await sharedSeek(seg.start_ms,seg.recording_id);return;}
   const m = await api(`/api/meetings/${state.meeting}`),
     s = m.segments.find((x) => x.id.startsWith(id));
   if (!s) return toast("原文已更新");
-  state.tab = "transcript";
-  state.transcriptRecording = s.recording_id || "";
-  state.selectedRecordingId = s.recording_id || null;
-  await meeting();
+  if (s.recording_id) { state.recordingTab="transcript"; await openRecording(s.recording_id, false); }
+  else { state.tab="transcript"; state.page="meeting"; await meeting(); }
   seek(s.start_ms, s.recording_id);
 }
 function switchTab(t) {
@@ -974,7 +832,7 @@ async function transcribe(rid) {
   if (!confirm("按这条音频的时长扣除分钟额度，是否转写？")) return;
   try {
     await api(`/api/recordings/${rid}/transcribe`, { method: "POST" });
-    await meeting();
+    await refreshMeetingView();
     toast("已提交转写");
   } catch (e) {
     toast(e.message);
@@ -1041,7 +899,7 @@ async function editSegment(id) {
         method: "PUT",
         body: Object.fromEntries(f),
       });
-      await meeting();
+      await refreshMeetingView();
     },
     "保存",
   );
@@ -1163,33 +1021,6 @@ async function stopRecording() {
   toast("正在保存录音…");
 }
 
-function taskRow(t) {
-  return `<div class="row"><input type="checkbox" style="width:auto" ${t.done ? "checked" : ""} onchange="toggleTask('${t.id}',this.checked)"><div class="row-main"><div class="row-title" style="${t.done ? "text-decoration:line-through;color:#a5abb4" : ""}">${esc(t.title)}</div><div class="row-sub">${esc(t.meeting_title || t.owner || "会议行动项")}</div></div></div>`;
-}
-async function toggleTask(id, done) {
-  try {
-    await api(`/api/tasks/${id}`, { method: "PATCH", body: { done } });
-    if (state.page === "meeting") await meeting();
-    else if (state.page === "home") await home();
-    else await meeting();
-  } catch (e) {
-    toast(e.message);
-  }
-}
-function newTask() {
-  modal(
-    "添加行动任务",
-    field("任务内容", "text", "任务内容"),
-    async (f) => {
-      await api(`/api/meetings/${state.meeting}/tasks`, {
-        method: "POST",
-        body: { text: f.get("text") },
-      });
-      await meeting();
-    },
-    "添加",
-  );
-}
 const money = (fen) => (fen / 100).toFixed(2).replace(/\.00$/, "");
 const periodName = (months) =>
   ({ 1: "月付", 6: "半年付", 12: "年付" })[months] || `${months} 个月`;
@@ -1199,24 +1030,10 @@ const tierRank = {
   lite: 1,
   standard: 2,
   pro: 3,
-  business: 1,
-  business_plus: 2,
 };
 const currentSubscription = (b) => b.periods.find((p) => p.active);
-function billingScopePicker() {
-  return `<select class="billing-scope" aria-label="计费账户" onchange="selectBillingScope(this.value)"><option value="">个人账户</option>${state.organizations.map((o) => `<option value="${o.id}" ${o.id === state.organizationId ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>`;
-}
-async function selectBillingScope(id) {
-  setOrganization(id);
-  await billing();
-  renderSidebarQuota();
-  refreshSidebarQuota();
-}
-async function billing() {
-  state.organizations = await api("/api/organizations");
-  state.billingData = await api(scoped("/api/billing"));
-  renderBilling();
-}
+function billingScopePicker() { return ""; }
+async function billing() { state.billingData = await api("/api/billing"); renderBilling(); }
 function setBillingPeriod(n) {
   state.billingPeriod = n;
   renderBilling();
@@ -1226,6 +1043,9 @@ function setBillingKind(kind) {
   renderBilling();
 }
 function renderBilling() {
+  if (state.billingData.unlimited) {
+    $("#content").innerHTML=head("","当前剩余额度","",button("使用记录","go('usageHistory')"))+`<section class="card"><h2>开发者</h2><div class="absolute-balances"><div><strong>∞</strong><span>转写分钟</span></div><div><strong>∞</strong><span>AI 积分</span></div></div></section>`; return;
+  }
   const b = state.billingData,
     months = state.billingPeriod || 1,
     kind =
@@ -1246,7 +1066,7 @@ function renderBilling() {
   const history = `<div class="controls">${billingScopePicker()}${b.can_purchase ? button("购买记录", "go('purchaseHistory')") : ""}${button("使用记录", "go('usageHistory')")}</div>`;
   $("#content").innerHTML =
     head("", "当前剩余额度", "", history) +
-    `<div class="billing-type-switch ${kind === "package" ? "show-packages" : ""}" role="tablist" aria-label="购买类型"><span class="switch-thumb"></span><button role="tab" aria-selected="${kind === "subscription"}" onclick="setBillingKind('subscription')">月度订阅</button><button role="tab" aria-selected="${kind === "package"}" onclick="setBillingKind('package')">按量额度包</button></div><section class="card selected-balance ${kind === "subscription" ? "subscription-balance" : ""}"><div class="balance-card-label"><strong>${b.organization_name ? esc(b.organization_name) + " · " : ""}${kind === "subscription" ? "本期订阅" : "按量额度包"}</strong><span class="pill">${kind === "subscription" ? "优先使用" : "永久有效 · 可叠加"}</span></div><div class="absolute-balances"><div><strong>${balance.minutes}</strong><span>分钟</span></div><div><strong>${points(balance.tokens)}</strong><span>AI 积分</span></div></div>${kind === "subscription" ? `<div class="ai-meter-label"><span>${active ? `本期至 ${fmt(active.ends)}` : "暂无有效订阅"}</span><span>AI 剩余 ${aiPercent(percent)}</span></div><div class="ai-meter"><i style="width:${percent}%"></i></div>` : ""}</section>${!b.can_purchase ? '<p class="notice">由企业管理员购买或升级，成员共享额度。</p>' : !b.payment_enabled ? '<p class="notice">收款暂不可用。</p>' : b.payment_sandbox ? '<p class="notice">沙箱测试环境。</p>' : ""}<section class="billing-module"><div class="section-head module-heading"><h2>${kind === "subscription" ? "月度订阅" : "按量额度包"}</h2>${kind === "subscription" ? `<div class="period-switch" role="group" aria-label="订阅付款周期">${[1, 6, 12].map((n) => `<button class="${n === months ? "active" : ""}" aria-pressed="${n === months}" onclick="setBillingPeriod(${n})">${periodName(n)}</button>`).join("")}</div>` : '<span class="pill">不设有效期</span>'}</div><div class="grid plan-grid flexible-plans">${plans
+    `<div class="billing-type-switch ${kind === "package" ? "show-packages" : ""}" role="tablist" aria-label="购买类型"><span class="switch-thumb"></span><button role="tab" aria-selected="${kind === "subscription"}" onclick="setBillingKind('subscription')">月度订阅</button><button role="tab" aria-selected="${kind === "package"}" onclick="setBillingKind('package')">按量额度包</button></div><section class="card selected-balance ${kind === "subscription" ? "subscription-balance" : ""}"><div class="balance-card-label"><strong>${kind === "subscription" ? "本期订阅" : "按量额度包"}</strong><span class="pill">${kind === "subscription" ? "优先使用" : "永久有效 · 可叠加"}</span></div><div class="absolute-balances"><div><strong>${balance.minutes}</strong><span>分钟</span></div><div><strong>${points(balance.tokens)}</strong><span>AI 积分</span></div></div>${kind === "subscription" ? `<div class="ai-meter-label"><span>${active ? `本期至 ${fmt(active.ends)}` : "暂无有效订阅"}</span><span>AI 剩余 ${aiPercent(percent)}</span></div><div class="ai-meter"><i style="width:${percent}%"></i></div>` : ""}</section>${!b.can_purchase ? '<p class="notice">当前账户不可购买。</p>' : !b.payment_enabled ? '<p class="notice">收款暂不可用。</p>' : b.payment_sandbox ? '<p class="notice">沙箱测试环境。</p>' : ""}<section class="billing-module"><div class="section-head module-heading"><h2>${kind === "subscription" ? "月度订阅" : "按量额度包"}</h2>${kind === "subscription" ? `<div class="period-switch" role="group" aria-label="订阅付款周期">${[1, 6, 12].map((n) => `<button class="${n === months ? "active" : ""}" aria-pressed="${n === months}" onclick="setBillingPeriod(${n})">${periodName(n)}</button>`).join("")}</div>` : '<span class="pill">不设有效期</span>'}</div><div class="grid plan-grid flexible-plans">${plans
       .map(([id, p], i) => {
         const rank = tierRank[p.tier] || 0,
           disabled =
@@ -1259,7 +1079,7 @@ function renderBilling() {
             kind === "subscription" &&
             active &&
             rank > (tierRank[active.tier] || 0);
-        return `<article class="card plan-card ${i === plans.length - 1 ? "recommended" : ""}"><div class="plan-topline"><span class="pill">${kind === "subscription" ? periodName(months) : "永久有效"}</span>${p.seats > 1 ? `<span class="recommend-label">${p.seats} 个账号共享</span>` : ""}</div><h3>${esc(p.name)}</h3><div class="price">¥${money(p.price)} <small>/ ${kind === "subscription" ? (months === 1 ? "月" : months === 6 ? "半年" : "年") : "包"}</small></div><p class="price-equivalent">${kind === "subscription" && months > 1 ? `折合 ¥${(p.price / 100 / months).toFixed(2)} / 月` : "一次性支付"}</p><ul class="plan-benefits"><li>${icon("check", 17)}${kind === "subscription" ? "每月 " : ""}${p.minutes} 分钟转写</li><li>${icon("check", 17)}${kind === "subscription" ? "每月 " : ""}${points(p.tokens)} AI 积分</li><li>${icon("check", 17)}${kind === "subscription" ? (p.seats > 1 ? "共享录音与企业额度" : p.ai_multiplier === 1 ? "可与 AI 交流会议细节" : `AI 用量为轻享的 ${p.ai_multiplier} 倍`) : "可叠加，永久有效"}</li></ul><button class="btn ${i === plans.length - 1 ? "" : "light"} full" ${disabled ? "disabled" : ""} onclick="openCheckout('${id}')">${disabled ? (b.can_purchase ? "低于当前档位" : "联系管理员") : renew ? "延长订阅" : upgrade ? "升级订阅" : kind === "subscription" ? "选择订阅" : "购买额度包"}</button></article>`;
+        return `<article class="card plan-card ${i === plans.length - 1 ? "recommended" : ""}"><div class="plan-topline"><span class="pill">${kind === "subscription" ? periodName(months) : "永久有效"}</span></div><h3>${esc(p.name)}</h3><div class="price">¥${money(p.price)} <small>/ ${kind === "subscription" ? (months === 1 ? "月" : months === 6 ? "半年" : "年") : "包"}</small></div><p class="price-equivalent">${kind === "subscription" && months > 1 ? `折合 ¥${(p.price / 100 / months).toFixed(2)} / 月` : "一次性支付"}</p><ul class="plan-benefits"><li>${icon("check", 17)}${kind === "subscription" ? "每月 " : ""}${p.minutes} 分钟转写</li><li>${icon("check", 17)}${kind === "subscription" ? "每月 " : ""}${points(p.tokens)} AI 积分</li><li>${icon("check", 17)}${kind === "subscription" ? (p.ai_multiplier === 1 ? "可与 AI 交流会议细节" : `AI 用量为轻享的 ${p.ai_multiplier} 倍`) : "可叠加，永久有效"}</li></ul><button class="btn ${i === plans.length - 1 ? "" : "light"} full" ${disabled ? "disabled" : ""} onclick="openCheckout('${id}')">${disabled ? (b.can_purchase ? "低于当前档位" : "联系管理员") : renew ? "延长订阅" : upgrade ? "升级订阅" : kind === "subscription" ? "选择订阅" : "购买额度包"}</button></article>`;
       })
       .join(
         "",
@@ -1313,7 +1133,6 @@ async function checkout() {
       body: {
         plan: state.plan,
         mode: state.checkoutMode || "auto",
-        organization_id: state.organizationId,
       },
     });
   } catch (e) {
@@ -1339,7 +1158,7 @@ async function checkout() {
             : "付款后叠加到账，永久有效。";
   $("#content").innerHTML =
     head("", "确认购买", "", button("返回额度", "go('billing')")) +
-    `<div class="detail-grid checkout-grid"><div class="card"><span class="pill">${sub ? "月度订阅" : "按量额度包"}${b.organization_name ? " · " + esc(b.organization_name) : ""}</span><h2>${esc(q.name)}</h2>${higher ? `<div class="field"><label>升级方式</label><select aria-label="升级方式" onchange="changeCheckoutMode(this.value)"><option value="upgrade" ${upgrade ? "selected" : ""}>本期补差价 · 保留到期日</option><option value="restart" ${restart ? "selected" : ""}>全款重开周期 · 保留余量</option></select></div>` : ""}<div class="row"><strong>${upgrade ? "新增转写" : "录音转写"}</strong><span class="row-main"></span><span>${upgrade ? d.add_minutes : q.minutes} 分钟${sub && !upgrade ? " / 月" : ""}</span></div><div class="row"><strong>${upgrade ? "新增 AI" : "AI 额度"}</strong><span class="row-main"></span><span>${upgrade ? points(d.add_tokens) : q.points} 积分${sub && !upgrade ? " / 月" : ""}</span></div>${restart ? `<div class="row"><strong>预计结转</strong><span class="row-main"></span><span>${d.carry_minutes} 分钟 · ${points(d.carry_tokens)} 积分</span></div>` : ""}<p class="notice checkout-notice">${notice}</p>${upgrade ? '<p class="module-note">差价按剩余时间计算，预付折扣按实付均摊。最低差价 ¥1；分钟向下取至 0.5 分钟。报价有效期 15 分钟。</p>' : ""}</div><aside class="card payment-card"><h3>${upgrade ? "本期补差" : "实付金额"}</h3><div class="price">¥${money(q.amount)}</div><p class="subtitle">支付宝支付</p><button class="btn full" ${b.payment_enabled && b.can_purchase ? "" : "disabled"} onclick="buy(state.plan)">${b.payment_sandbox ? "沙箱支付" : "前往支付宝"}</button></aside></div>`;
+    `<div class="detail-grid checkout-grid"><div class="card"><span class="pill">${sub ? "月度订阅" : "按量额度包"}</span><h2>${esc(q.name)}</h2>${higher ? `<div class="field"><label>升级方式</label><select aria-label="升级方式" onchange="changeCheckoutMode(this.value)"><option value="upgrade" ${upgrade ? "selected" : ""}>本期补差价 · 保留到期日</option><option value="restart" ${restart ? "selected" : ""}>全款重开周期 · 保留余量</option></select></div>` : ""}<div class="row"><strong>${upgrade ? "新增转写" : "录音转写"}</strong><span class="row-main"></span><span>${upgrade ? d.add_minutes : q.minutes} 分钟${sub && !upgrade ? " / 月" : ""}</span></div><div class="row"><strong>${upgrade ? "新增 AI" : "AI 额度"}</strong><span class="row-main"></span><span>${upgrade ? points(d.add_tokens) : q.points} 积分${sub && !upgrade ? " / 月" : ""}</span></div>${restart ? `<div class="row"><strong>预计结转</strong><span class="row-main"></span><span>${d.carry_minutes} 分钟 · ${points(d.carry_tokens)} 积分</span></div>` : ""}<p class="notice checkout-notice">${notice}</p>${upgrade ? '<p class="module-note">差价按剩余时间计算，预付折扣按实付均摊。最低差价 ¥1；分钟向下取至 0.5 分钟。报价有效期 15 分钟。</p>' : ""}</div><aside class="card payment-card"><h3>${upgrade ? "本期补差" : "实付金额"}</h3><div class="price">¥${money(q.amount)}</div><p class="subtitle">支付宝支付</p><button class="btn full" ${b.payment_enabled && b.can_purchase ? "" : "disabled"} onclick="buy(state.plan)">${b.payment_sandbox ? "沙箱支付" : "前往支付宝"}</button></aside></div>`;
 }
 async function buy(plan) {
   try {
@@ -1348,7 +1167,6 @@ async function buy(plan) {
       body: {
         plan,
         quote_id: state.checkoutQuote,
-        organization_id: state.organizationId,
       },
     });
     location.assign(o.url);
@@ -1385,3 +1203,88 @@ async function refreshOrder(id) {
     toast(e.message);
   }
 }
+
+function chatDrawer() {
+  return `<aside class="qa-drawer ${state.chatOpen ? 'is-open' : ''}" aria-label="会议 AI 问答"><button class="qa-toggle" onclick="toggleChat()" aria-expanded="${state.chatOpen}">${icon('spark',20)}<span>AI 问答</span>${icon('panel',18)}</button><div id="chatBody" class="qa-body"></div></aside>`;
+}
+function toggleChat() {
+  state.chatOpen=!state.chatOpen;
+  const el=$('.qa-drawer'); el?.classList.toggle('is-open',state.chatOpen);
+  el?.querySelector('.qa-toggle').setAttribute('aria-expanded',String(state.chatOpen));
+}
+async function refreshMeetingView() { return state.page==='recording' ? recordingDetail() : meeting(); }
+async function openRecording(id, reset=true) {
+  state.recordingId=id; state.selectedRecordingId=id; state.page='recording';
+  if(reset) state.recordingTab='summary';
+  history.replaceState(null,'',`?meeting=${state.meeting}&recording=${id}`);
+  await render();
+}
+async function backToMeeting() { state.page='meeting'; history.replaceState(null,'',`?meeting=${state.meeting}`); await render(); }
+function transcriptRows(segments,shared=false) {
+  return `<div class="field"><input aria-label="搜索转写" placeholder="搜索发言" oninput="filterSegments(this.value)"></div><div class="transcript">${segments.map(s=>`<div class="segment" data-search="${esc((s.speaker+' '+s.text).toLowerCase())}"><div class="segment-meta"><button class="link timestamp" onclick="${shared?'sharedSeek':'seek'}(${s.start_ms},'${s.recording_id||''}')">${time(s.start_ms)}</button><b>${esc(s.speaker)}</b>${shared?'':`<button class="link" onclick="editSegment('${s.id}')">校对本段</button>`}</div><p>${esc(s.text)}</p></div>`).join('')||empty('暂无转写')}</div>`;
+}
+async function recordingDetail() {
+  const rid=state.recordingId,mid=state.meeting;
+  const [r,m]=await Promise.all([api(`/api/recordings/${rid}`),api(`/api/meetings/${mid}`)]);
+  if(state.page!=='recording'||state.recordingId!==rid)return;
+  state.currentMeeting=m;state.currentRecording=r;
+  let body='';
+  if(state.recordingTab==='summary') body=`<div class="document-toolbar"><span>${r.summary_stale&&r.summary?'逐字稿已更新':''}</span><div class="controls">${button(r.summary?'重新生成':'生成纪要',"recordSummary('generate')",'small')}${r.summary?button('编辑',"recordSummary('edit')",'light small')+button('版本',"recordSummary('versions')",'light small')+button('导出',"recordSummary('export')",'light small'):''}</div></div>${r.summary?`<div class="summary">${renderSummary(r.summary,r.segments)}</div>`:empty('暂无纪要')}`;
+  else body=`<div class="document-toolbar"><strong>${r.segments.length} 段发言</strong><div class="controls">${r.speakers.length?button('设置说话人','speakerNames()','light small'):''}${r.has_audio&&r.transcript_kind!=='final'&&r.status!=='处理中'?button('精确转写',`transcribe('${rid}')`,'small'):''}</div></div>${r.transcript_kind==='live'?'<p class="module-note">实时文字可精确转写后按声纹分组。</p>':''}${transcriptRows(r.segments)}`;
+  $('#content').innerHTML=head('',esc(r.title),`${esc(r.status)} · ${Math.ceil((r.duration||0)/60)} 分钟`, `<div class="controls">${button('返回会议','backToMeeting()')}${button('名称 / 标签',`editRecording('${rid}')`)}</div>`)+`<div class="meeting-stage"><section class="meeting-main"><div class="tabs" role="tablist">${[['summary','纪要'],['transcript','逐字稿']].map(([t,n])=>`<button role="tab" class="${state.recordingTab===t?'active':''}" aria-selected="${state.recordingTab===t}" onclick="state.recordingTab='${t}';recordingDetail()">${n}</button>`).join('')}</div><div class="card meeting-body">${body}</div>${r.has_audio?`<div class="card audio-panel"><audio id="audio" class="audio" controls preload="metadata" src="/api/recordings/${rid}/audio"></audio></div>`:''}</section>${chatDrawer()}</div>`;
+  await meetingChat(m);
+  if(r.status==='处理中'&&!state.chatBusy) { clearTimeout(state.meetingTimer);state.meetingTimer=setTimeout(()=>{if(state.recordingId===rid&&state.page==='recording')recordingDetail()},6000); }
+}
+async function recordSummary(action) {
+  const rid=state.recordingId, url=`/api/recordings/${rid}/summary`;
+  try {
+    if(action==='generate') { if(!confirm('按实际 AI 用量结算，继续生成？'))return;toast('正在生成纪要…');await api(url,{method:'POST'});await recordingDetail(); }
+    if(action==='edit') modal('编辑录音纪要',`<div class="field"><textarea name="text" rows="18" required>${esc(state.currentRecording.summary)}</textarea></div>`,async f=>{await api(url,{method:'PUT',body:{text:f.get('text')}});await recordingDetail()},'保存');
+    if(action==='versions') {const vs=await api(url+'/versions');modal('纪要版本',vs.map(v=>`<article class="version-entry"><b>${fmt(v.created)}</b><p style="white-space:pre-wrap">${esc(v.content)}</p></article>`).join('')||empty('暂无版本'),async()=>{},'关闭');}
+    if(action==='export') downloadText(state.currentRecording.summary,state.currentRecording.title+'-纪要.md');
+  }catch(e){toast(e.message)}
+}
+function downloadText(text,name) { const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/markdown;charset=utf-8'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000); }
+function speakerNames() {
+  const r=state.currentRecording;
+  modal('设置说话人',`<p class="module-note">应用于这条录音中同一声纹的发言。</p>${r.speakers.map((g,i)=>`<div class="field"><label>${esc(g.name)} · ${g.count} 段 <button type="button" class="link" onclick="seek(${g.start_ms},'${r.id}')">试听</button></label><input name="speaker_${i}" value="${esc(g.name)}" maxlength="80" required></div>`).join('')}<label class="check-label"><input type="checkbox" name="reset">同时覆盖已单独校对的说话人</label>`,async f=>{
+    for(const [i,g] of r.speakers.entries()) { const name=f.get('speaker_'+i).trim(); if(name!==g.name||f.get('reset'))await api(`/api/recordings/${r.id}/speakers/${encodeURIComponent(g.id)}`,{method:'PUT',body:{name,reset_overrides:!!f.get('reset')}}); }
+    await recordingDetail();
+  },'应用');
+}
+async function shareMeeting() {
+  try {
+    const shares=await api(`/api/meetings/${state.meeting}/shares`);
+    modal('分享会议',`<p class="module-note">持码者可查看录音、逐字稿和纪要。最长 14 天，可提前撤销。</p><div class="field"><label>有效期</label><select name="hours">${[[24,'1 天'],[72,'3 天'],[168,'7 天'],[336,'14 天']].map(([v,t])=>`<option value="${v}" ${v===168?'selected':''}>${t}</option>`).join('')}</select></div><div id="shareResult"></div><div class="share-list">${shares.filter(x=>!x.revoked&&Date.parse(x.expires)>Date.now()).map(x=>`<div class="row"><span class="row-main">到期：${new Date(x.expires).toLocaleString('zh-CN')}</span><button class="btn danger small" type="button" onclick="revokeShare('${x.id}',this)">撤销</button></div>`).join('')}</div>`,async f=>{
+      const x=await api(`/api/meetings/${state.meeting}/shares`,{method:'POST',body:{hours:Number(f.get('hours'))}}),link=location.origin+'/#share='+x.code;
+      setTimeout(()=>modal('分享码',`<p class="share-code">${esc(x.code)}</p><p>有效期至 ${new Date(x.expires).toLocaleString('zh-CN')}</p><div class="field"><label>分享链接</label><input id="shareLink" readonly value="${esc(link)}"></div><button type="button" class="btn light" onclick="navigator.clipboard.writeText($('#shareLink').value).then(()=>toast('已复制'))">复制链接</button>`,async()=>{},'完成'),0);
+    },'生成分享码');
+  }catch(e){toast(e.message)}
+}
+async function revokeShare(id,btn) {try{await api(`/api/meetings/${state.meeting}/shares/${id}`,{method:'DELETE'});btn.closest('.row').remove();toast('已撤销')}catch(e){toast(e.message)}}
+function enterShare() {modal('打开分享',field('分享码','code','输入分享码'),async f=>{await openShared(f.get('code'))},'打开')}
+async function openShared(code) {
+  const share=await api('/api/shares/redeem',{method:'POST',body:{code}});state.shared=share;state.sharedRecording=null;
+  history.replaceState(null,'',location.pathname+'#share='+encodeURIComponent(code));
+  await renderShared();
+}
+async function renderShared() {
+  const share=state.shared,m=await api(`/api/shared/${share.id}/meeting`);state.sharedMeeting=m;
+  const r=m.recordings.find(x=>x.id===state.sharedRecording),segs=r?m.segments.filter(x=>x.recording_id===r.id):m.segments;
+  app.innerHTML=`<main class="shared-page"><header class="shared-header"><a class="brand" href="/">${icon('headphones',26)}EvidenceFlow</a>${themeControl()}<span class="pill">只读分享</span></header>${head('',esc(r?r.title:m.title),`有效期至 ${new Date(share.expires).toLocaleString('zh-CN')}`,r?button('返回会议',"state.sharedRecording=null;renderShared()"):'')}<div class="card">${!r?`<div class="shared-recordings">${m.recordings.map(x=>`<button class="btn light" onclick="state.sharedRecording='${x.id}';renderShared()">${icon('file',16)}${esc(x.title)}</button>`).join('')}</div>`:''}${r?.has_audio?`<audio class="audio" id="audio" controls src="/api/shared/${share.id}/recordings/${r.id}/audio"></audio>`:''}<h2>纪要</h2><div class="summary">${renderSummary(r?r.summary:m.summary,segs)||empty('暂无纪要')}</div><h2>逐字稿</h2>${transcriptRows(segs,true)}</div></main>`;
+}
+async function sharedSeek(ms,rid) { if(state.sharedRecording!==rid) {state.sharedRecording=rid;await renderShared()}seek(ms); }
+async function adminUsers(offset=0) {
+  if(!state.user.developer)return;
+  const q=state.adminSearch||'',r=await api(`/api/admin/users?q=${encodeURIComponent(q)}&offset=${offset}`);state.adminUsers=r.users;
+  $('#content').innerHTML=head('','用户管理',`${r.total} 位用户`,button('操作记录','adminAudit()'))+`<form id="userSearch" class="history-toolbar"><input name="q" aria-label="搜索用户" value="${esc(q)}" placeholder="邮箱或昵称"><button class="btn">搜索</button></form><div class="card admin-list">${r.users.map(u=>`<article class="admin-user"><div><strong>${esc(u.name)}</strong><p>${esc(u.email)}</p><small>${u.developer?'开发者 · 无限额度':`${u.balance.minutes} 分钟 · ${u.points} 积分`}${u.disabled?' · 已停用':''}</small></div><div class="controls">${!u.developer?button('发放额度',`adminGrant('${u.id}')`,'small'):''}${button('修改昵称',`adminRename('${u.id}')`,'light small')}${!u.developer?button(u.disabled?'启用':'停用',`adminToggle('${u.id}',${!u.disabled})`,'light small'):''}${button('退出所有设备',`adminRevoke('${u.id}')`,'light small')}${button('重置密码',`adminPassword('${u.id}')`,'light small')}</div></article>`).join('')}</div><div class="controls">${offset?button('上一页',`adminUsers(${Math.max(0,offset-50)})`):''}${offset+50<r.total?button('下一页',`adminUsers(${offset+50})`):''}</div>`;
+  $('#userSearch').onsubmit=e=>{e.preventDefault();state.adminSearch=e.target.elements.q.value;adminUsers()};
+}
+function adminGrant(id) { const u=state.adminUsers.find(x=>x.id===id),key=crypto.randomUUID();modal('发放额度',`<p>${esc(u.email)}</p>${field('转写分钟','minutes','','number','0')}${field('AI 积分','points','','number','0')}${field('备注','reason','','text','开发者发放')}`,async f=>{await api(`/api/admin/users/${id}/credits`,{method:'POST',body:{request_key:key,minutes:f.get('minutes'),points:f.get('points'),reason:f.get('reason')}});toast('额度已发放，永久有效');await adminUsers()},'发放');$('#field-minutes').step='0.5';$('#field-minutes').min='0';$('#field-points').step='0.001';$('#field-points').min='0'; }
+function adminRename(id) {const u=state.adminUsers.find(x=>x.id===id);modal('修改昵称',field('昵称','name','','text',u.name),async f=>{await api(`/api/admin/users/${id}`,{method:'PATCH',body:{name:f.get('name')}});await adminUsers()},'保存')}
+async function adminToggle(id,disabled) {if(!confirm(disabled?'停用该用户并退出其全部设备？':'重新启用该用户？'))return;try{await api(`/api/admin/users/${id}`,{method:'PATCH',body:{disabled}});await adminUsers()}catch(e){toast(e.message)}}
+async function adminRevoke(id) {if(!confirm('退出该用户的全部设备？'))return;try{await api(`/api/admin/users/${id}/revoke-sessions`,{method:'POST'});if(id===state.user.id)return boot();toast('已退出全部设备')}catch(e){toast(e.message)}}
+function adminPassword(id) {modal('重置用户密码',field('新密码','password','至少 8 位','password')+'<p class="module-note">保存后，该用户的全部设备将退出登录。</p>',async f=>{await api(`/api/admin/users/${id}/password`,{method:'POST',body:{password:f.get('password')}});if(id===state.user.id)return boot();toast('已重置密码')},'重置')}
+async function adminAudit() {try{const rows=await api('/api/admin/audit');modal('操作记录',rows.map(r=>`<div class="version-entry"><b>${esc(r.target_email)}</b><p>${esc(({grant:'发放额度',edit:'修改用户',reset_password:'重置密码',revoke_sessions:'退出设备',developer_role:'开发者权限'})[r.action]||r.action)} · ${new Date(r.created).toLocaleString('zh-CN')}</p><small>${esc(r.details)}</small></div>`).join('')||empty('暂无记录'),async()=>{},'关闭')}catch(e){toast(e.message)}}
+
+window.addEventListener("hashchange",()=>{if(location.hash.startsWith("#share="))boot()});

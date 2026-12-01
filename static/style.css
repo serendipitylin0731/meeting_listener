@@ -484,7 +484,7 @@ textarea {
   display: block;
 }
 .bubble.assistant {
-  background: #f6f8f5;
+  background: #f4f7fc;
 }
 .plan-grid {
   grid-template-columns: repeat(3, 1fr);
@@ -1340,7 +1340,7 @@ body {
   color: #34465f;
 }
 .bubble.assistant {
-  background: #f5f8f5;
+  background: #f2f6fc;
 }
 .loading-inline {
   padding: 35px;
@@ -1947,7 +1947,7 @@ input[hidden] {
 }
 .markdown-body pre {
   white-space: pre-wrap;
-  background: #f5f8f5;
+  background: #f2f6fc;
   padding: 16px;
   border-radius: 8px;
   line-height: 1.8;
@@ -2972,3 +2972,41 @@ summary:focus-visible {
     padding: 12px 8px;
   }
 }
+/* Meeting content and persistent right-hand assistant. */
+.meeting-stage{display:flex;align-items:flex-start;gap:24px;min-width:0;position:relative}
+.meeting-main{flex:1;min-width:0}
+.qa-drawer{position:sticky;top:96px;width:54px;flex:0 0 54px;border:1px solid var(--line);border-radius:16px;background:var(--surface,#fff);overflow:hidden}
+.qa-drawer.is-open{width:360px;flex-basis:360px}
+.qa-toggle{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;border:0;padding:16px;background:transparent;color:var(--text);font:inherit;font-weight:650;cursor:pointer}
+.qa-drawer:not(.is-open) .qa-toggle{flex-direction:column;padding:15px 12px}
+.qa-drawer:not(.is-open) .qa-toggle span{writing-mode:vertical-rl}
+.qa-drawer:not(.is-open) .qa-toggle svg:last-child{display:none}
+.qa-body{display:none}
+.qa-drawer.is-open .qa-body{display:flex;flex-direction:column;max-height:calc(100dvh - 170px);padding:0 16px 16px}
+.qa-body .document-toolbar{flex-wrap:wrap;padding:0;gap:8px}
+.qa-body .document-toolbar>div:first-child{display:none}
+.qa-body .controls{gap:6px;flex-wrap:wrap}
+.qa-body .thread-picker{max-width:180px;font-size:12px}
+.qa-body .chat{flex:1;overflow-y:auto;min-height:180px;max-height:48dvh;padding:16px 0;margin:0;display:flex;flex-direction:column;gap:12px}
+.qa-body .bubble{max-width:100%;overflow-wrap:anywhere;font-size:14px}
+.qa-body .meeting-chat-form{flex-shrink:0;border-top:1px solid var(--line);padding-top:12px}
+.qa-body .meeting-chat-form textarea{min-height:85px}
+.qa-body .meeting-chat-form .small-copy{display:none}
+.qa-body .notice{overflow:auto;max-height:180px;flex-shrink:0}
+.audio-panel{margin-top:18px;padding:18px}
+.audio-panel h3{margin:0 0 10px}
+.recording-title{font-size:16px;font-weight:650;text-align:left}
+.shared-view{max-width:1080px;margin:0 auto;padding:28px}
+.shared-view .card{margin-top:22px}
+.share-code{font-size:26px;letter-spacing:2px;font-weight:700;overflow-wrap:anywhere}
+.share-list{max-height:240px;overflow:auto}
+.check-label{display:flex;align-items:center;gap:8px;font-size:13px}
+.check-label input{width:auto}
+.version-entry{border-bottom:1px solid var(--line);padding:12px 0;font-size:14px}
+.admin-list .admin-user{padding:20px 0;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;gap:14px}
+.admin-user .row-main{min-width:220px;overflow-wrap:anywhere}
+.admin-user .controls{flex-wrap:wrap;gap:6px}
+html[data-theme="dark"] .qa-drawer{background:#192231}
+@media(min-width:1440px){.qa-drawer.is-open{width:390px;flex-basis:390px}}
+@media(max-width:1100px){.qa-drawer.is-open{width:320px;flex-basis:320px}.meeting-stage{gap:14px}.meeting-main .recording-buttons{gap:6px}}
+@media(max-width:850px){.qa-drawer{position:fixed;right:14px;bottom:18px;top:auto;z-index:35;box-shadow:0 8px 30px #0002;width:54px;flex-basis:auto}.qa-drawer.is-open{width:min(370px,calc(100vw - 28px));max-height:calc(100dvh - 100px)}.qa-drawer.is-open .qa-body{max-height:calc(100dvh - 180px)}.qa-drawer:not(.is-open) .qa-toggle{padding:14px}.qa-drawer:not(.is-open) .qa-toggle span{display:none}.meeting-stage{display:block}.meeting-main{padding-bottom:55px}}
