@@ -17,6 +17,8 @@ from .ai_usage import reserve_ai,settle_ai,metered
 from .catalog import token_quota,TOKENS_PER_POINT
 from .admin import router as admin_router
 from .sharing import router as sharing_router
+from .recording_copy import router as copy_router
+from .summary_export import router as export_router
 from .recording_details import router as recording_details_router,fingerprint,clean_summary
 from .records import router as records_router, own_recording, recording_list, meeting_segments, sync_meeting, mark_changed, ensure_idle
 
@@ -25,6 +27,8 @@ init()
 app.include_router(records_router)
 app.include_router(admin_router)
 app.include_router(sharing_router)
+app.include_router(copy_router)
+app.include_router(export_router)
 app.include_router(recording_details_router)
 logger=logging.getLogger('evidenceflow')
 AUDIO=DATA/'audio'; AUDIO.mkdir(exist_ok=True)

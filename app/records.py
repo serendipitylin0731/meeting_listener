@@ -44,7 +44,7 @@ def recording_list(c,mid):
     return result
 
 def meeting_segments(c,mid):
-    return [dict(x) for x in c.execute("SELECT s.id,s.start_ms,s.end_ms,s.speaker,s.speaker_id,s.speaker_override,s.text,s.recording_id,COALESCE(r.title,'历史录音') recording_title FROM segments s LEFT JOIN recordings r ON r.id=s.recording_id WHERE s.meeting_id=? ORDER BY COALESCE(r.created,''),COALESCE(r.id,''),s.start_ms,s.rowid",(mid,))]
+    return [dict(x) for x in c.execute("SELECT s.id,s.start_ms,s.end_ms,s.speaker,s.speaker_id,s.speaker_override,s.text,s.recording_id,COALESCE(r.title,'') recording_title FROM segments s LEFT JOIN recordings r ON r.id=s.recording_id WHERE s.meeting_id=? ORDER BY COALESCE(r.created,''),COALESCE(r.id,''),s.start_ms,s.rowid",(mid,))]
 
 def sync_meeting(c,mid):
     m=c.execute('SELECT summary FROM meetings WHERE id=?',(mid,)).fetchone()

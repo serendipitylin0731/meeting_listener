@@ -11,6 +11,7 @@ router=APIRouter()
 class SpeakerName(BaseModel):
     name:str=Field(min_length=1,max_length=80)
     reset_overrides:bool=False
+    anchor_id: str | None = None
 class SummaryText(BaseModel):text:str=Field(min_length=1,max_length=80000)
 
 def fingerprint(segments):
@@ -47,8 +48,9 @@ def name_speaker(rid:str,speaker_id:str,d:SpeakerName,u=Depends(user)):
         c.execute('BEGIN IMMEDIATE');r=own_recording(c,rid,u['id'])
         if not speaker_id or not c.execute('SELECT 1 FROM segments WHERE recording_id=? AND speaker_id=?',(rid,speaker_id)).fetchone():raise HTTPException(404,'声纹分组不存在')
         c.execute('INSERT INTO recording_speakers VALUES(?,?,?) ON CONFLICT(recording_id,speaker_id) DO UPDATE SET name=excluded.name',(rid,speaker_id,name))
-        where='' if d.reset_overrides else ' AND speaker_override=0'
-        changed=c.execute('UPDATE segments SET speaker=?,speaker_override=0 WHERE recording_id=? AND speaker_id=?'+where,(name,rid,speaker_id)).rowcount
+        where='' if d.reset_overrides else ' AND (speaker_override=0 OR id=?)'
+        params=(name,rid,speaker_id) if d.reset_overrides else (name,rid,speaker_id,d.anchor_id)
+        changed=c.execute('UPDATE segments SET speaker=?,speaker_override=0 WHERE recording_id=? AND speaker_id=?'+where,params).rowcount
         c.execute('UPDATE recordings SET summary_stale=1 WHERE id=?',(rid,));mark_changed(c,r['meeting_id'])
     return {'ok':True,'updated':changed}
 
@@ -80,3 +82,27 @@ def save_summary(rid:str,d:SummaryText,u=Depends(user)):
 @router.get('/api/recordings/{rid}/summary/versions')
 def summary_versions(rid:str,u=Depends(user)):
     with db() as c:own_recording(c,rid,u['id']);return [dict(r) for r in c.execute('SELECT * FROM recording_summary_versions WHERE recording_id=? ORDER BY rowid DESC',(rid,))]
+
+
+class SelectedSpeakers(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    segment_ids: list[str] = Field(min_length=1, max_length=10000)
+
+
+@router.patch('/api/recordings/{rid}/segments/speaker')
+def assign_speaker(rid: str, selection: SelectedSpeakers, u=Depends(user)):
+    name = selection.name.strip()
+    if not name:
+        raise HTTPException(400, '请输入说话人姓名')
+    selected = set(selection.segment_ids)
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        recording = own_recording(c, rid, u['id'])
+        available = {row[0] for row in c.execute('SELECT id FROM segments WHERE recording_id=?', (rid,))}
+        if not selected <= available:
+            raise HTTPException(409, '所选发言已变更，请刷新逐字稿')
+        c.executemany('UPDATE segments SET speaker=?,speaker_override=1 WHERE id=? AND recording_id=?',
+                      [(name, segment, rid) for segment in selected])
+        c.execute('UPDATE recordings SET summary_stale=1 WHERE id=?', (rid,))
+        mark_changed(c, recording['meeting_id'])
+    return {'updated': len(selected)}
