@@ -144,6 +144,16 @@ def init():
         END;
         INSERT INTO user_numbers(user_id) SELECT id FROM users
             WHERE NOT EXISTS(SELECT 1 FROM user_numbers n WHERE n.user_id=users.id) ORDER BY created,id;
+        CREATE TABLE IF NOT EXISTS admin_benefits(
+            request_key TEXT PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES users(id),
+            user_id TEXT NOT NULL REFERENCES users(id), payload TEXT NOT NULL, result TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS refill_cards(
+            id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+            issue_key TEXT NOT NULL REFERENCES admin_benefits(request_key), created TEXT NOT NULL,
+            used TEXT, period_id TEXT REFERENCES subscription_periods(id), added_minutes REAL, added_tokens REAL
+        );
+        CREATE INDEX IF NOT EXISTS refill_inventory ON refill_cards(user_id,used,created,id);
         CREATE TABLE IF NOT EXISTS user_avatars(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,version TEXT NOT NULL,png BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS friendships(
             id INTEGER PRIMARY KEY, low_uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

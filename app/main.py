@@ -15,6 +15,7 @@ from .media import media_binary
 from .summaries import summary_plan, generate_summary_text
 from .ai_usage import reserve_ai,settle_ai,metered
 from .catalog import token_quota,TOKENS_PER_POINT
+from .benefits import router as benefits_router, refill_inventory
 from .friends import router as friends_router
 from .profile import router as profile_router, avatar_version
 from .admin import router as admin_router
@@ -30,6 +31,7 @@ app.include_router(records_router)
 app.include_router(admin_router)
 app.include_router(profile_router)
 app.include_router(friends_router)
+app.include_router(benefits_router)
 app.include_router(sharing_router)
 app.include_router(copy_router)
 app.include_router(export_router)
@@ -540,7 +542,7 @@ def billing(u=Depends(user)):
         c.execute('BEGIN IMMEDIATE')
         actor=u['id'];can_purchase=not is_unlimited(c,actor)
         quota=quota_overview(c,u['id'])
-        orders=rows(c.execute('SELECT * FROM orders WHERE user_id=? ORDER BY created DESC LIMIT 100',(u['id'],)))
+        orders=rows(c.execute("SELECT * FROM orders WHERE user_id=? AND status!='granted' ORDER BY created DESC LIMIT 100",(u['id'],)))
         for order in orders:
             plan=order_plan(order)
             order['plan_name']=plan['name'] if plan else order['plan']
@@ -551,7 +553,7 @@ def billing(u=Depends(user)):
             ent['plan_name']=plan['name'] if plan else ent['plan']
             ent['active']=ent['expires']>now()
             if ent['permanent']: ent['expires']=None
-        subscriptions=rows(c.execute("SELECT * FROM orders WHERE user_id=? AND status='paid' AND billing_kind='subscription' AND subscription_end>? ORDER BY subscription_start",(u['id'],now())))
+        subscriptions=rows(c.execute("SELECT * FROM orders WHERE user_id=? AND status IN ('paid','granted') AND billing_kind='subscription' AND subscription_end>? ORDER BY subscription_start",(u['id'],now())))
         for order in subscriptions:
             plan=order_plan(order);order['plan_name']=plan['name']
             order['monthly_minutes']=plan['minutes'];order['monthly_tokens']=token_quota(plan)
@@ -561,7 +563,7 @@ def billing(u=Depends(user)):
                 order['plan_name']=json.loads(period['plan_snapshot'])['name'];order['monthly_minutes']=period['minutes'];order['monthly_tokens']=period['tokens']
         from .subscriptions import period_view
         periods=period_view(c,u['id'])
-        return {'plans':PLANS,'can_purchase':can_purchase,'periods':periods,'tokens_per_point':TOKENS_PER_POINT,'payment_enabled':enabled(),'payment_sandbox':sandbox_mode(),**quota,'subscriptions':subscriptions,'entitlements':entitlements,'orders':orders,'usage':rows(c.execute('SELECT u.*,COALESCE(r.amount,0) AS refunded FROM usage u LEFT JOIN usage_refunds r ON r.usage_id=u.id WHERE u.user_id=? ORDER BY u.created DESC LIMIT 100',(u['id'],)))}
+        return {'refill_cards':refill_inventory(c,u['id']),'plans':PLANS,'can_purchase':can_purchase,'periods':periods,'tokens_per_point':TOKENS_PER_POINT,'payment_enabled':enabled(),'payment_sandbox':sandbox_mode(),**quota,'subscriptions':subscriptions,'entitlements':entitlements,'orders':orders,'usage':rows(c.execute('SELECT u.*,COALESCE(r.amount,0) AS refunded FROM usage u LEFT JOIN usage_refunds r ON r.usage_id=u.id WHERE u.user_id=? ORDER BY u.created DESC LIMIT 100',(u['id'],)))}
 
 @app.get('/api/quota')
 def quota(u=Depends(user)):
