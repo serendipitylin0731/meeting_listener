@@ -77,3 +77,44 @@ def test_mobile_navigation_settings_and_meeting(phone_url):
         assert page.evaluate("document.documentElement.scrollWidth") == 360
         assert not errors
         browser.close()
+
+
+def test_purchase_buttons_on_phone_and_download_links_on_web(phone_url):
+    from urllib.parse import urlsplit
+    origin = phone_url.split('/static/')[0]
+    with playwright.sync_playwright() as engine:
+        if not Path(engine.chromium.executable_path).is_file():
+            pytest.skip("Install Playwright Chromium to exercise payments")
+        browser = engine.chromium.launch(channel="chromium")
+        page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True)
+        expect = playwright.expect
+        page.goto(origin)
+        expect(page.get_by_role("link", name="下载安卓版")).to_have_attribute("href", "/download/android")
+        assert page.request.post(origin + '/api/register', data={
+            'email': 'mobile-checkout@example.test', 'password': 'mobile-purchase-test', 'name': '手机测试'
+        }).ok
+        page.reload()
+        expect(page.get_by_role('navigation').get_by_role('link', name='下载安卓版')).to_be_visible()
+        actions = []
+        page.on("request", lambda r: actions.append(urlsplit(r.url).path) if r.method == "POST" else None)
+
+        def billing(route):
+            response = route.fetch()
+            value = response.json()
+            value.update(payment_enabled=True, orders=[{'id': 'aa'*16, 'status': 'pending', 'plan_name': '额度包', 'amount': 1990}])
+            route.fulfill(response=response, json=value)
+
+        page.route('**/api/billing', billing)
+        page.goto(phone_url)
+        page.get_by_role('navigation').get_by_role('button', name='设置').click()
+        for label in ('选择订阅', '购买额度包', '继续支付'):
+            if label == '购买额度包':
+                page.get_by_role('tab', name='按量额度包').click()
+            elif label == '继续支付':
+                page.get_by_role('button', name='购买记录').click()
+            page.get_by_role('button', name=label).first.click()
+            expect(page.get_by_role('status')).to_have_text('请前往网页端进行订阅购买')
+            expect(page.get_by_role('heading', name='确认购买')).to_have_count(0)
+        assert len(page.context.pages) == 1
+        assert not any(p.startswith(('/api/orders', '/api/checkout/')) for p in actions)
+        browser.close()

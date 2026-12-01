@@ -81,8 +81,7 @@ public final class MeetingActivity extends Activity {
                 String host = uri.getHost();
                 if ("https".equals(uri.getScheme()) && host != null &&
                         (host.endsWith(".alipay.com") || host.endsWith(".alipaydev.com"))) {
-                    try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
-                    catch (ActivityNotFoundException e) { note("请安装可打开支付宝收银台的浏览器"); }
+                    note("请前往网页端进行订阅购买");
                 }
                 return true;
             }

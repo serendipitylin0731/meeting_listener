@@ -186,3 +186,28 @@ def test_sidebar_quota_is_scoped_and_tracks_net_use_and_expiry(client,monkeypatc
     assert client.get('/api/quota').json()['remaining_percent']=={'minutes':0,'tokens':0}
     client.post('/api/logout')
     assert client.get('/api/quota').status_code==401
+
+
+def test_android_purchase_endpoints_and_web_checkout(client, monkeypatch):
+    from app import main
+    user_id = register(client, 'checkout-platform@example.test')
+    monkeypatch.setattr(main, 'enabled', lambda: True)
+    monkeypatch.setattr(main, 'payment_url', lambda order: 'https://cashier.example.test/pay')
+    plan = {'plan': 'pack_small'}
+    browser = {'User-Agent': 'Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile'}
+    for headers in ({'User-Agent': 'WebView EvidenceFlowAndroid/1'}, {'X-EvidenceFlow-Client': 'android'}):
+        for url in ('/api/checkout/quote', '/api/orders'):
+            response = client.post(url, headers=headers, json=plan)
+            assert response.status_code == 403
+            assert response.json()['detail'] == '请前往网页端进行订阅购买'
+    with db() as c:
+        assert not c.execute('SELECT 1 FROM checkout_quotes WHERE user_id=?', (user_id,)).fetchone()
+        assert not c.execute('SELECT 1 FROM orders WHERE user_id=?', (user_id,)).fetchone()
+    quote = client.post('/api/checkout/quote', headers=browser, json=plan)
+    assert quote.status_code == 200
+    order = client.post('/api/orders', headers=browser, json={**plan, 'quote_id': quote.json()['id']})
+    assert order.status_code == 200
+    pay_url = '/api/orders/' + order.json()['id'] + '/pay'
+    assert client.post(pay_url, headers={'X-EvidenceFlow-Client': 'android'}).status_code == 403
+    assert client.post(pay_url, headers=browser).status_code == 200
+    assert client.get('/api/billing', headers={'X-EvidenceFlow-Client': 'android'}).json()['orders'][0]['status'] == 'pending'

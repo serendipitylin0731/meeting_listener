@@ -571,7 +571,12 @@ def quota(u=Depends(user)):
     with db() as c:
         c.execute('BEGIN IMMEDIATE');return quota_overview(c,u['id'])
 
-@app.post('/api/checkout/quote')
+def require_web_checkout(request: Request):
+    if (request.headers.get('x-evidenceflow-client') == 'android'
+            or 'EvidenceFlowAndroid/' in request.headers.get('user-agent', '')):
+        raise HTTPException(403, '请前往网页端进行订阅购买')
+
+@app.post('/api/checkout/quote', dependencies=[Depends(require_web_checkout)])
 def checkout_quote(d:Order,u=Depends(user)):
     from .subscriptions import quote
     with db() as c:
@@ -579,7 +584,7 @@ def checkout_quote(d:Order,u=Depends(user)):
         if is_unlimited(c,u['id']):raise HTTPException(400,'开发者拥有无限额度，无需购买')
         return quote(c,u['id'],u['id'],d.plan,d.mode)
 
-@app.post('/api/orders')
+@app.post('/api/orders', dependencies=[Depends(require_web_checkout)])
 def create_order(d:Order,u=Depends(user)):
     from .subscriptions import quote
     if not enabled():raise HTTPException(503,'支付宝收款尚未开通')
@@ -616,7 +621,7 @@ def accessible_order(c,order_id,userid):
     if order['user_id']!=userid:raise HTTPException(404,'订单不存在')
     return order
 
-@app.post('/api/orders/{order_id}/pay')
+@app.post('/api/orders/{order_id}/pay', dependencies=[Depends(require_web_checkout)])
 def retry_order(order_id:str,u=Depends(user)):
     with db() as c:
         order=accessible_order(c,order_id,u['id'])
@@ -686,6 +691,16 @@ async def alipay_notify(request:Request):
             if c.execute('SELECT 1 FROM orders WHERE id=?',(params.get('out_trade_no',''),)).fetchone():
                 c.execute('INSERT INTO payment_events VALUES(?,?,?,?,?)',(uid(),params['out_trade_no'],'notify','accepted' if ok else 'rejected',now()))
     return 'success' if ok else 'failure'
+
+ANDROID_INSTALLER = Path(__file__).resolve().parents[1] / 'release' / 'EvidenceFlow-Android-1.0.1.apk'
+
+@app.api_route('/download/android', methods=['GET', 'HEAD'])
+def download_android():
+    if not ANDROID_INSTALLER.is_file():
+        raise HTTPException(404, '安卓安装包暂未发布')
+    return FileResponse(ANDROID_INSTALLER, filename=ANDROID_INSTALLER.name,
+                        media_type='application/vnd.android.package-archive',
+                        headers={'Cache-Control': 'no-cache'})
 
 app.mount('/static',StaticFiles(directory='static'),name='static')
 @app.get('/')

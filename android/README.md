@@ -1,6 +1,6 @@
 # Android 客户端
 
-手机界面的入口在 `static/mobile/index.html`。Android Activity 使用系统 WebView，调用系统麦克风权限、文件选择器和文档保存框。发起支付宝交易时打开系统浏览器，回到应用后查询订单。数据、登录和额度使用现有服务，应用需要联网。
+手机界面的入口在 `static/mobile/index.html`。Android Activity 使用系统 WebView，调用系统麦克风权限、文件选择器和文档保存框。订阅和额度包在网页端购买。手机端可以查看套餐、订单状态和剩余额度。数据、登录和额度使用现有服务，应用需要联网。
 
 ## 预览
 

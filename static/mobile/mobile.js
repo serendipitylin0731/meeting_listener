@@ -74,19 +74,10 @@ function mobileBack() {
   }
   return true;
 }
-// A bank return can arrive in a separate browser from the Android WebView.
-// Retain the order in the merchant session and reconcile when the user returns.
-function mobileCashierWindow() {
-  if (navigator.userAgent.includes("EvidenceFlowAndroid/")) return null;
-  const tab = window.open("about:blank", "_blank");
-  if (tab) tab.opener = null;
-  return tab;
+function mobilePurchaseNotice() {
+  toast("请前往网页端进行订阅购买");
 }
-function mobileCheckout(order, tab) {
-  sessionStorage.setItem("ef_mobile_order", JSON.stringify([state.user.id, order.id]));
-  if (tab && !tab.closed) tab.location.replace(order.url);
-  else location.assign(order.url);
-}
+// Reconcile pending orders saved by earlier Android releases.
 let reconcilingOrder = false;
 async function mobileRestoreOrder() {
   if (reconcilingOrder || !state.user) return;

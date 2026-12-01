@@ -141,6 +141,7 @@ function toast(s) {
 }
 async function api(url, options = {}) {
   let o = { ...options, headers: { ...(options.headers || {}) } };
+  if (mobileClient) o.headers["X-EvidenceFlow-Client"] = "android";
   if (o.body && !(o.body instanceof FormData)) {
     o.headers["Content-Type"] = "application/json";
     o.body = JSON.stringify(o.body);
@@ -188,8 +189,11 @@ function modal(title, body, onSubmit, submit = "确认") {
 function field(label, name, placeholder = "", type = "text", value = "") {
   return `<div class="field"><label for="field-${name}">${label}</label><input id="field-${name}" name="${name}" type="${type}" placeholder="${placeholder}" value="${esc(value)}" required></div>`;
 }
+function androidDownloadLink() {
+  return `<a class="android-download" href="/download/android" download title="下载安卓版" aria-label="下载安卓版">${icon("download",19)}<span>下载安卓版</span></a>`;
+}
 function showAuth() {
-  app.innerHTML = mobileClient ? mobileAuth() : `<div class="auth-page"><div class="auth-art"><div class="brand"><span class="mark"><img src="/static/logo.svg" width="27" height="27" alt=""></span> EvidenceFlow</div><div class="auth-hero"><h1>会议录音助手</h1><p>录音、转写、纪要。</p></div><small>© EvidenceFlow</small></div><div class="auth-form"><div class="auth-appearance">${themeControl()}</div><div class="auth-box"><h2>${state.auth === "login" ? "登录" : "注册"}</h2><p>${state.auth === "login" ? "" : "填写邮箱和密码。"}</p><form id="authForm">${state.auth === "register" ? field("昵称", "name", "昵称") : ""}${field("邮箱", "email", "you@example.com", "email")}${field("密码", "password", "至少 8 位", "password")}<button class="btn full">${state.auth === "login" ? "登录" : "注册账号"}</button></form><p style="margin-top:20px;text-align:center">${state.auth === "login" ? "还没有账号？" : "已有账号？"} <button class="link" onclick="switchAuth()">${state.auth === "login" ? "创建账号" : "登录"}</button></p></div></div></div>`;
+  app.innerHTML = mobileClient ? mobileAuth() : `<div class="auth-page"><div class="auth-art"><div class="brand"><span class="mark"><img src="/static/logo.svg" width="27" height="27" alt=""></span> EvidenceFlow</div><div class="auth-hero"><h1>会议录音助手</h1><p>录音、转写、纪要。</p></div><small>© EvidenceFlow</small></div><div class="auth-form"><div class="auth-appearance">${themeControl()}</div><div class="auth-box"><h2>${state.auth === "login" ? "登录" : "注册"}</h2><p>${state.auth === "login" ? "" : "填写邮箱和密码。"}</p><form id="authForm">${state.auth === "register" ? field("昵称", "name", "昵称") : ""}${field("邮箱", "email", "you@example.com", "email")}${field("密码", "password", "至少 8 位", "password")}<button class="btn full">${state.auth === "login" ? "登录" : "注册账号"}</button></form><p style="margin-top:20px;text-align:center">${state.auth === "login" ? "还没有账号？" : "已有账号？"} <button class="link" onclick="switchAuth()">${state.auth === "login" ? "创建账号" : "登录"}</button></p>${androidDownloadLink()}</div></div></div>`;
   $("#authForm").onsubmit = async (e) => {
     e.preventDefault();
     let d = Object.fromEntries(new FormData(e.target));
@@ -252,6 +256,7 @@ function icon(name, size = 22) {
     friends: '<circle cx="9" cy="8" r="3.5"/><path d="M2 21v-2a7 7 0 0 1 14 0v2m-1-16a3.5 3.5 0 0 1 0 7m3 3a6 6 0 0 1 4 6"/>',
     wallet:
       '<rect x="3" y="5" width="18" height="15" rx="3"/><path d="M3 8V5a2 2 0 0 1 2-2h12v2M16 11h5v5h-5z"/>',
+    download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
     upload:
       '<path d="M12 16V3m-5 5 5-5 5 5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/>',
     mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/>',
@@ -341,7 +346,7 @@ function shell() {
     )
     .join(
       "",
-    )}</nav><div class="sidebar-usage">${sidebarQuota()}</div></aside><main class="main"><header class="topbar"><div class="crumb"><b>${{ home: "开始会议", friends: "好友", friendShare: "好友分享", meetings: "会议记录", meeting: "会议详情", recording: "录音详情", admin: "用户管理", billing: "套餐与额度", checkout: "确认购买", purchaseHistory: "购买记录", usageHistory: "使用记录" }[state.page] || ""}</b></div><div class="header-actions">${themeControl()}<button class="user account-button" aria-label="我的账号" onclick="accountMenu()">${profileAvatar(state.user)}<span class="account-name">${esc(state.user.name)}</span></button></div></header><div class="content" id="content"></div></main></div>`;
+    )}${androidDownloadLink()}</nav><div class="sidebar-usage">${sidebarQuota()}</div></aside><main class="main"><header class="topbar"><div class="crumb"><b>${{ home: "开始会议", friends: "好友", friendShare: "好友分享", meetings: "会议记录", meeting: "会议详情", recording: "录音详情", admin: "用户管理", billing: "套餐与额度", checkout: "确认购买", purchaseHistory: "购买记录", usageHistory: "使用记录" }[state.page] || ""}</b></div><div class="header-actions">${themeControl()}<button class="user account-button" aria-label="我的账号" onclick="accountMenu()">${profileAvatar(state.user)}<span class="account-name">${esc(state.user.name)}</span></button></div></header><div class="content" id="content"></div></main></div>`;
   refreshSidebarQuota();
 }
 
@@ -1215,6 +1220,7 @@ async function usageHistory() {
     `<div class="card">${b.usage.length ? b.usage.map((x) => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.description)}</div><div class="row-sub">${fmt(x.created)}${x.refunded ? ` · 已退还 ${x.kind === "minutes" ? formatMinutes(x.refunded) + " 分钟" : points(x.refunded) + " 积分"}` : ""}</div></div><span>−${x.kind === "minutes" ? formatMinutes(x.amount) + " 分钟" : points(x.amount) + " 积分"}</span></div>`).join("") : empty("暂无使用记录")}</div>`;
 }
 async function openCheckout(plan) {
+  if (mobileClient) return mobilePurchaseNotice();
   state.plan = plan;
   state.checkoutMode = "auto";
   state.checkoutQuote = null;
@@ -1225,6 +1231,10 @@ async function changeCheckoutMode(mode) {
   await checkout();
 }
 async function checkout() {
+  if (mobileClient) {
+    await go("billing");
+    return mobilePurchaseNotice();
+  }
   const b = await api(scoped("/api/billing")),
     p = b.plans[state.plan];
   if (!p) return go("billing");
@@ -1268,7 +1278,7 @@ async function checkout() {
     `<div class="detail-grid checkout-grid"><div class="card"><span class="pill">${sub ? "月度订阅" : "按量额度包"}</span><h2>${esc(q.name)}</h2>${higher ? `<div class="field"><label>升级方式</label><select aria-label="升级方式" onchange="changeCheckoutMode(this.value)"><option value="upgrade" ${upgrade ? "selected" : ""}>本期补差价 · 保留到期日</option><option value="restart" ${restart ? "selected" : ""}>全款重开周期 · 保留余量</option></select></div>` : ""}<div class="row"><strong>${upgrade ? "新增转写" : "录音转写"}</strong><span class="row-main"></span><span>${formatMinutes(upgrade ? d.add_minutes : q.minutes)} 分钟${sub && !upgrade ? " / 月" : ""}</span></div><div class="row"><strong>${upgrade ? "新增 AI" : "AI 额度"}</strong><span class="row-main"></span><span>${upgrade ? points(d.add_tokens) : formatCredits(q.points)} 积分${sub && !upgrade ? " / 月" : ""}</span></div>${restart ? `<div class="row"><strong>预计结转</strong><span class="row-main"></span><span>${formatMinutes(d.carry_minutes)} 分钟 · ${points(d.carry_tokens)} 积分</span></div>` : ""}<p class="notice checkout-notice">${notice}</p>${upgrade ? '<p class="module-note">差价按剩余时间计算，预付折扣按实付均摊。最低差价 ¥1；分钟向下取至 0.5 分钟。报价有效期 15 分钟。</p>' : ""}</div><aside class="card payment-card"><h3>${upgrade ? "本期补差" : "实付金额"}</h3><div class="price">¥${money(q.amount)}</div><p class="subtitle">支付宝支付</p><button class="btn full" ${b.payment_enabled && b.can_purchase ? "" : "disabled"} onclick="buy(state.plan)">${b.payment_sandbox ? "沙箱支付" : "前往支付宝"}</button></aside></div>`;
 }
 async function buy(plan) {
-  const cashier = mobileClient ? mobileCashierWindow() : null;
+  if (mobileClient) return mobilePurchaseNotice();
   try {
     const o = await api("/api/orders", {
       method: "POST",
@@ -1277,10 +1287,8 @@ async function buy(plan) {
         quote_id: state.checkoutQuote,
       },
     });
-    if (mobileClient) mobileCheckout(o, cashier);
-    else location.assign(o.url);
+    location.assign(o.url);
   } catch (e) {
-    cashier?.close();
     toast(e.message);
   }
 }
@@ -1294,13 +1302,11 @@ document.addEventListener("visibilitychange", () => {
 boot();
 
 async function retryPay(id) {
-  const cashier = mobileClient ? mobileCashierWindow() : null;
+  if (mobileClient) return mobilePurchaseNotice();
   try {
     const o = await api(`/api/orders/${id}/pay`, { method: "POST" });
-    if (mobileClient) mobileCheckout(o, cashier);
-    else location.assign(o.url);
+    location.assign(o.url);
   } catch (e) {
-    cashier?.close();
     toast(e.message);
   }
 }

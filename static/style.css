@@ -3334,3 +3334,13 @@ html[data-theme="dark"] { --night-glow: #4275b83b; --night-dot: #83b0ed38; }
 .sold-quota thead th, .sold-quota p { font-size: 13px; color: var(--muted); }
 .sold-quota p { margin: 12px 0 0; }
 .sold-quota p + p { margin-top: 3px; }
+
+.android-download {
+  display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+  min-height: 42px; color: var(--ink); font-weight: 600; text-decoration: none;
+}
+.android-download:hover { color: var(--accent); }
+.auth-box > .android-download { display: flex; margin: 12px auto 0; }
+.nav .android-download { justify-content: flex-start; padding: 0 12px; }
+.sidebar-collapsed .nav .android-download { justify-content: center; padding: 0; }
+.sidebar-collapsed .android-download span { display: none; }

@@ -390,3 +390,17 @@ def test_temporary_test_plan_is_opt_in_and_paid_order_survives_disable(client,mo
     assert client.post('/api/payments/alipay/notify',data=params).text=='success'
     assert client.get('/api/me').json()['balance']=={'minutes':5,'tokens':171000}
     with db() as c: assert c.execute('SELECT COUNT(*) n FROM entitlements WHERE order_id=?',(order['id'],)).fetchone()['n']==1
+
+
+def test_public_android_download_only_serves_installer(client, tmp_path, monkeypatch):
+    from app import main
+    installer = tmp_path / 'EvidenceFlow-Android-1.0.1.apk'
+    monkeypatch.setattr(main, 'ANDROID_INSTALLER', installer)
+    assert client.get('/download/android').status_code == 404
+    installer.write_bytes(b'APK-test-content')
+    r = client.get('/download/android')
+    assert r.status_code == 200 and r.content == installer.read_bytes()
+    assert r.headers['content-type'] == 'application/vnd.android.package-archive'
+    assert installer.name in r.headers['content-disposition']
+    assert client.head('/download/android').headers['content-length'] == str(installer.stat().st_size)
+    assert client.get('/download/android/evidenceflow-private.tar').status_code == 404
