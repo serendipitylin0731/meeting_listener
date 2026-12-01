@@ -1,7 +1,7 @@
 {
   "name": "evidenceflow-desktop",
   "productName": "EvidenceFlow",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "会议录音、逐字稿、纪要和问答",
   "author": "EvidenceFlow <serendipitylin0731@users.noreply.github.com>",
@@ -14,6 +14,7 @@
     "linux": "electron-builder --linux deb --x64 --publish never"
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "electron": "45.5.0",
     "electron-builder": "26.18.0"
   },

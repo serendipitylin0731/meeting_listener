@@ -39,6 +39,7 @@ jobs:
           $folder = Join-Path $env:RUNNER_TEMP 'ef-installed'
           $job = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$folder" -Wait -PassThru
           if ($job.ExitCode -ne 0 -or !(Test-Path "$folder/EvidenceFlow.exe") -or !(Test-Path "$folder/resources/app.asar")) { throw 'Installation failed' }
+          node check-package.cjs "$folder/resources/app.asar"
       - name: Mount and verify universal macOS application
         if: matrix.platform == 'macos'
         run: |
@@ -49,12 +50,14 @@ jobs:
           app="$mount/EvidenceFlow.app"
           lipo "$app/Contents/MacOS/EvidenceFlow" -verify_arch arm64 x86_64
           codesign --verify --deep --strict "$app"
+          node check-package.cjs "$app/Contents/Resources/app.asar"
       - name: Verify Linux package
         if: matrix.platform == 'linux'
         run: |
           test "$(dpkg-deb -f out/*.deb Architecture)" = amd64
           dpkg-deb -x out/*.deb "$RUNNER_TEMP/ef-installed"
           test -x "$RUNNER_TEMP/ef-installed/opt/EvidenceFlow/evidenceflow"
+          node check-package.cjs "$RUNNER_TEMP/ef-installed/opt/EvidenceFlow/resources/app.asar"
       - uses: actions/upload-artifact@v4
         with:
           name: installer-${{ matrix.platform }}

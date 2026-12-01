@@ -18,7 +18,10 @@ jobs:
           ditto build/Build/Products/Release-iphoneos/EvidenceFlow.app build/archive/Payload/EvidenceFlow.app
           lipo build/archive/Payload/EvidenceFlow.app/EvidenceFlow -verify_arch arm64
           cd build/archive
-          ditto -c -k --keepParent Payload EvidenceFlow-iOS-1.0.0-unsigned.ipa
+          version=$(plutil -extract CFBundleShortVersionString raw Payload/EvidenceFlow.app/Info.plist)
+          test -s Payload/EvidenceFlow.app/Assets.car
+          test -s Payload/EvidenceFlow.app/AppIcon60x60@2x.png
+          ditto -c -k --keepParent Payload "EvidenceFlow-iOS-${version}-unsigned.ipa"
       - uses: actions/upload-artifact@v4
         with:
           name: ios-unsigned
