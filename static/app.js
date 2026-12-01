@@ -780,11 +780,12 @@ function filterSegments(value) {
 }
 function renderSummary(content, segments) {
   const safe = esc(content).replace(
-    /\[([a-f0-9]{8})\s+(\d+)秒\]/g,
-    (all, id) =>
-      segments.some((s) => s.id.startsWith(id))
-        ? `<a href="#" onclick="showEvidence('${id}');return false">${all}</a>`
-        : all,
+    /\[([a-f0-9]{8})[^\]\n]{0,120}\]/g,
+    (all, id) => {
+      const matches=segments.filter((s)=>s.id.startsWith(id));
+      if(matches.length!==1)return all;
+      return `<a href="#" onclick="showEvidence('${id}');return false">[${id} ${Math.floor(matches[0].start_ms/1000)}秒]</a>`;
+    },
   );
   let code = false;
   const lines = safe.split("\n").map((line) => {

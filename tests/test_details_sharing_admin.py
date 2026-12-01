@@ -119,3 +119,22 @@ def test_qa_all_transcripts_context_cache_invalidation_and_stale_results(client,
     monkeypatch.setattr(providers,'chat',race)
     assert client.post(f'/api/threads/{tid}/messages',json={'text':'竞争问题'}).status_code==409
     assert all(x['content']!='旧上下文答案' for x in client.get('/api/threads/'+tid).json()['messages'])
+
+
+def test_retiring_old_enterprise_preserves_files_and_paid_quota(tmp_path,monkeypatch):
+    from app import db as database
+    monkeypatch.setattr(database,'DB',tmp_path/'retired.sqlite3');database.init()
+    with database.db() as c:
+        for who,email in [('founder','founder@example.test'),('wallet','internal@wallet.evidenceflow.invalid')]:c.execute('INSERT INTO users(id,email,password,name,created) VALUES(?,?,?,?,?)',(who,email,'unchanged-password-hash',who,now()))
+        c.execute('INSERT INTO workspaces VALUES(?,?,?,?,?)',('legacy-workspace','wallet','旧资料','',now()));c.execute('INSERT INTO meetings(id,workspace_id,title,created) VALUES(?,?,?,?)',('legacy-meeting','legacy-workspace','旧会议',now()));c.execute('INSERT INTO recordings(id,meeting_id,title,source_type,created,audio_path) VALUES(?,?,?,?,?,?)',('legacy-audio','legacy-meeting','旧录音','upload',now(),'preserved.mp3'))
+        c.execute('CREATE TABLE organizations(id TEXT PRIMARY KEY,owner_id TEXT,wallet_user_id TEXT,workspace_id TEXT)');c.execute('INSERT INTO organizations VALUES(?,?,?,?)',('old','founder','wallet','legacy-workspace'))
+        c.execute('INSERT INTO entitlements(id,user_id,plan,minutes,requests,tokens,expires,created,permanent) VALUES(?,?,?,?,?,?,?,?,?)',('paid-credit','wallet','legacy-pack',100,0,50000,'9999-12-31T23:59:59+00:00',now(),1))
+        c.execute("DELETE FROM schema_changes WHERE version='retire-enterprise-20261201'")
+    database.init();database.init()
+    with database.db() as c:
+        assert c.execute("SELECT user_id FROM workspaces WHERE id='legacy-workspace'").fetchone()[0]=='founder'
+        assert tuple(c.execute("SELECT user_id,minutes,tokens FROM entitlements WHERE id='paid-credit'").fetchone())==('founder',100,50000)
+        assert c.execute("SELECT audio_path FROM recordings WHERE id='legacy-audio'").fetchone()[0]=='preserved.mp3'
+        assert c.execute("SELECT password FROM users WHERE id='founder'").fetchone()[0]=='unchanged-password-hash'
+        assert c.execute("SELECT disabled FROM users WHERE id='wallet'").fetchone()[0]==1
+        assert not c.execute('PRAGMA foreign_key_check').fetchall()

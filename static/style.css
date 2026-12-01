@@ -3010,3 +3010,10 @@ html[data-theme="dark"] .qa-drawer{background:#192231}
 @media(min-width:1440px){.qa-drawer.is-open{width:390px;flex-basis:390px}}
 @media(max-width:1100px){.qa-drawer.is-open{width:320px;flex-basis:320px}.meeting-stage{gap:14px}.meeting-main .recording-buttons{gap:6px}}
 @media(max-width:850px){.qa-drawer{position:fixed;right:14px;bottom:18px;top:auto;z-index:35;box-shadow:0 8px 30px #0002;width:54px;flex-basis:auto}.qa-drawer.is-open{width:min(370px,calc(100vw - 28px));max-height:calc(100dvh - 100px)}.qa-drawer.is-open .qa-body{max-height:calc(100dvh - 180px)}.qa-drawer:not(.is-open) .qa-toggle{padding:14px}.qa-drawer:not(.is-open) .qa-toggle span{display:none}.meeting-stage{display:block}.meeting-main{padding-bottom:55px}}
+
+.shared-page{max-width:1080px;margin:0 auto;padding:28px;overflow-wrap:anywhere}
+.shared-header{display:flex;align-items:center;flex-wrap:wrap;gap:18px;margin-bottom:30px}
+.shared-header .brand{margin-right:auto;text-decoration:none}
+.shared-recordings{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:24px}
+.shared-page .card>h2{margin-top:22px}
+@media(max-width:600px){.shared-page{padding:18px}.shared-page .pagehead{align-items:flex-start}.shared-header .pill{display:none}}
