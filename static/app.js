@@ -16,12 +16,16 @@ const state = {
 let quotaPending = null,
   quotaTimer = null;
 const appearance = { theme: "system", collapsed: false };
+const themeModes = {
+  system: { label: "跟随系统", icon: "monitor" },
+  light: { label: "浅色", icon: "sun" },
+  dark: { label: "深色", icon: "moon" },
+};
+function storedTheme(value) {
+  return Object.keys(themeModes).includes(value) ? value : "system";
+}
 try {
-  appearance.theme = ["light", "dark", "system"].includes(
-    localStorage.getItem("ef_theme"),
-  )
-    ? localStorage.getItem("ef_theme")
-    : "system";
+  appearance.theme = storedTheme(localStorage.getItem("ef_theme"));
   appearance.collapsed =
     localStorage.getItem("ef_sidebar_collapsed") === "true";
 } catch {}
@@ -38,32 +42,54 @@ function applyTheme() {
   document
     .querySelector('meta[name="theme-color"]')
     ?.setAttribute("content", resolved === "dark" ? "#101620" : "#f5f7fb");
+  for (const picker of document.querySelectorAll(".theme-picker")) {
+    picker.querySelector("summary").innerHTML = themeIndicator();
+    for (const option of picker.querySelectorAll("[data-mode]"))
+      option.setAttribute("aria-pressed", String(option.dataset.mode === appearance.theme));
+  }
 }
-function setTheme(mode) {
-  if (!["system", "light", "dark"].includes(mode)) return;
-  appearance.theme = mode;
+function chooseTheme(button) {
+  appearance.theme = button.dataset.mode;
   try {
-    localStorage.setItem("ef_theme", mode);
+    localStorage.setItem("ef_theme", appearance.theme);
   } catch {}
   applyTheme();
-  document.querySelectorAll(".theme-select").forEach((s) => (s.value = mode));
+  closeThemePicker(button.closest(".theme-picker"));
 }
-if (systemTheme.addEventListener)
-  systemTheme.addEventListener("change", () => {
-    if (appearance.theme === "system") applyTheme();
-  });
+function closeThemePicker(picker) {
+  picker.open = false;
+  picker.querySelector("summary").focus();
+}
+function onSystemThemeChange() {
+  if (appearance.theme === "system") applyTheme();
+}
+if (systemTheme.addEventListener) systemTheme.addEventListener("change", onSystemThemeChange);
+else systemTheme.addListener(onSystemThemeChange);
+window.addEventListener("storage", (event) => {
+  if (event.key !== "ef_theme" && event.key !== null) return;
+  appearance.theme = storedTheme(event.newValue);
+  applyTheme();
+});
+document.addEventListener("click", (event) => {
+  const picker = document.querySelector(".theme-picker[open]");
+  if (picker && !picker.contains(event.target)) picker.open = false;
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  const picker = event.target.closest(".theme-picker[open]");
+  if (picker) closeThemePicker(picker);
+});
 applyTheme();
+function themeIndicator() {
+  const mode = themeModes[document.documentElement.dataset.theme];
+  const auto = appearance.theme === "system" ? '<small>跟随系统</small>' : "";
+  return `${icon(mode.icon, 16)}<span>${mode.label}</span>${auto}${icon("chevron", 12)}`;
+}
 function themeControl() {
-  return `<label class="theme-picker" title="外观模式">${icon("moon", 17)}<select class="theme-select" aria-label="外观模式" onchange="setTheme(this.value)">${[
-    ["system", "跟随系统"],
-    ["light", "浅色模式"],
-    ["dark", "深色模式"],
-  ]
-    .map(
-      ([v, t]) =>
-        `<option value="${v}" ${appearance.theme === v ? "selected" : ""}>${t}</option>`,
-    )
-    .join("")}</select></label>`;
+  const options = Object.entries(themeModes).map(([mode, { label, icon: glyph }]) =>
+    `<button type="button" data-mode="${mode}" aria-pressed="${appearance.theme === mode}" onclick="chooseTheme(this)">${icon(glyph, 16)}${label}${icon("check", 15)}</button>`
+  ).join("");
+  return `<details class="theme-picker" onfocusout="if (event.relatedTarget && !this.contains(event.relatedTarget)) this.open = false"><summary title="外观模式">${themeIndicator()}</summary><div class="theme-options" role="group" aria-label="外观模式">${options}</div></details>`;
 }
 function toggleSidebar() {
   appearance.collapsed = !appearance.collapsed;
@@ -222,6 +248,8 @@ function icon(name, size = 22) {
     chevron: '<path d="m9 5 7 7-7 7"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     moon: '<path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13z"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
+    monitor: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3m-4 0h8"/>',
     panel:
       '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
     workspace:
