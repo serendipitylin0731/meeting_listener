@@ -1086,6 +1086,43 @@ function useRefill() {
     }
   }, "确认使用");
 }
+function providerAmounts(row) {
+  const amounts = row.amounts.map(({value, unit}) => {
+    const display = unit === "分钟" ? formatMinutes(Number(value)) : value;
+    return `<strong>${esc(display)} <small>${esc(unit)}</small></strong>`;
+  }).join("");
+  return `<div class="provider-amount">${amounts}</div>${row.note ? `<p class="provider-note">${esc(row.note)}</p>` : ""}`;
+}
+function providerCards(rows) {
+  const speech = rows.filter(row => row.key === "stream" || row.key === "file");
+  return rows.map(row => {
+    if (row.key === "file") return "";
+    if (row.key === "stream") {
+      const resources = speech.map(part => `<div><h4>${esc(part.label)}</h4>${providerAmounts(part)}
+        <p>${esc(part.scope)}</p></div>`).join("");
+      return `<article class="card provider-card"><h3>转写资源包</h3><div class="speech-resources">${resources}</div></article>`;
+    }
+    return `<article class="card provider-card"><h3>${esc(row.label)}</h3><p>${esc(row.model)}</p>
+      ${providerAmounts(row)}<p class="provider-scope">${esc(row.scope)}</p></article>`;
+  }).join("");
+}
+function userQuotaTable(report) {
+  const rows = [
+    ["sold_package", "累计购买额度包"], ["sold_subscription", "累计购买订阅"],
+    ["available_package", "额度包剩余"], ["available_subscription", "本期订阅剩余"],
+    ["scheduled_subscription", "订阅待生效"],
+  ].map(([key, label]) => {
+    const bucket = report.buckets[key], amount = Number(bucket.ai_cny);
+    const cost = bucket.ai_cny == null ? "—" : amount > 0 && amount < 0.01 ? "&lt;0.01" :
+      amount.toLocaleString("zh-CN", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    return `<tr><th scope="row">${label}</th><td>${formatMinutes(bucket.minutes)}</td><td>${cost}</td></tr>`;
+  }).join("");
+  const rate = report.cny_per_point ? `按高峰输出价估算，1 积分 ≈ ${esc(report.cny_per_point)} CNY。` : "当前模型暂无估算单价。";
+  return `<section class="card sold-quota"><h3>用户额度</h3>
+    <table><thead><tr><th scope="col">额度来源</th><th scope="col">转写（分钟）</th><th scope="col">问答与纪要<br>（估算 CNY）</th></tr></thead><tbody>${rows}</tbody></table>
+    <p>两种转写共用分钟。累计购买仅计实付订单，剩余和待生效额度含赠送。</p>
+    <p>${rate}${report.unresolved_orders ? ` 有 ${esc(report.unresolved_orders)} 笔历史订单缺少套餐信息，未计入累计购买。` : ""}</p></section>`;
+}
 async function loadProviderBalances(panel) {
   const refresh = panel.querySelector("button"), status = panel.querySelector("[role=status]");
   const rows = panel.querySelector(".provider-rows");
@@ -1094,12 +1131,8 @@ async function loadProviderBalances(panel) {
   try {
     const data = await api("/api/admin/provider-balances");
     if (!panel.isConnected) return;
-    rows.innerHTML = data.rows.map(row => {
-      const amounts = row.amounts.map(amount => `<strong>${esc(amount.value)} <small>${esc(amount.unit)}</small></strong>`).join("");
-      return `<article class="card provider-card"><h3>${esc(row.label)}</h3><p>${esc(row.model)}</p>
-        <div class="provider-amount">${amounts}</div>${row.note ? `<p class="provider-note">${esc(row.note)}</p>` : ""}
-        <p class="provider-scope">${esc(row.scope)}</p></article>`;
-    }).join("");
+    rows.innerHTML = providerCards(data.rows);
+    panel.querySelector(".user-quota-report").innerHTML = userQuotaTable(data.user_quota);
     status.textContent = "查询于 " + new Date(data.checked_at).toLocaleTimeString("zh-CN");
   } catch (e) {
     status.textContent = "查询失败，可点击刷新重试";
@@ -1113,7 +1146,7 @@ function renderBilling() {
       `<section class="card"><h2>开发者</h2><div class="absolute-balances"><div><strong>∞</strong><span>转写分钟</span></div><div><strong>∞</strong><span>AI 积分</span></div></div></section>
       <section id="providerBalances" aria-labelledby="providerTitle"><header class="section-head">
         <h2 id="providerTitle">模型服务余额</h2><div class="controls"><span class="row-sub" role="status"></span><button class="btn light small">刷新</button></div>
-      </header><div class="provider-rows"></div></section>`;
+      </header><div class="provider-rows"></div><div class="user-quota-report"></div></section>`;
     const panel = $("#providerBalances");
     panel.querySelector("button").onclick = () => loadProviderBalances(panel);
     loadProviderBalances(panel);

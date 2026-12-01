@@ -8,6 +8,7 @@ def token_quota(plan):return plan.get('tokens',plan.get('requests',0)*LEGACY_TOK
 
 PERPETUAL_EXPIRY='9999-12-31T23:59:59+00:00'
 LEGACY_PLANS={
+ 'test99':{'name':'临时支付测试包','price':99,'minutes':5,'requests':5,'days':365},
  'starter':{'name':'轻量包','price':990,'minutes':60,'requests':50,'days':365},
  'standard':{'name':'标准包','price':2990,'minutes':240,'requests':200,'days':365},
  'pro':{'name':'专业包','price':7990,'minutes':900,'requests':600,'days':365},

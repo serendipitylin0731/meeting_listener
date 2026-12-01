@@ -3320,3 +3320,17 @@ html[data-theme="dark"] { --night-glow: #4275b83b; --night-dot: #83b0ed38; }
 .provider-amount small { font-size: 13px; font-weight: normal; }
 .provider-card .provider-note { color: var(--ink); }
 .provider-card .provider-scope { margin-top: auto; padding-top: 14px; }
+
+.speech-resources { display: grid; gap: 12px; margin-top: 12px; }
+.speech-resources > div + div { padding-top: 12px; border-top: 1px solid var(--line); }
+.speech-resources h4 { margin: 0; font-weight: 550; }
+.speech-resources .provider-amount:not(:empty), .speech-resources .provider-note { margin-top: 4px; }
+.sold-quota { margin-top: 16px; }
+.sold-quota h3 { margin: 0 0 12px; }
+.sold-quota table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.sold-quota th, .sold-quota td { padding: 9px 4px; text-align: right; border-bottom: 1px solid var(--line); }
+.sold-quota th:first-child { text-align: left; }
+.sold-quota tbody th { font-weight: 500; }
+.sold-quota thead th, .sold-quota p { font-size: 13px; color: var(--muted); }
+.sold-quota p { margin: 12px 0 0; }
+.sold-quota p + p { margin-top: 3px; }

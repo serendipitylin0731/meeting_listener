@@ -5,11 +5,12 @@ import hmac
 import json
 import os
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 import httpx
 
 from .providers import FILE_RESOURCE, STREAM_RESOURCE
+from .quota_report import quota_report
 
 VOLC_HOST = 'open.volcengineapi.com'
 
@@ -84,6 +85,7 @@ async def speech_packs(client, resource, project):
     })
     # TotalHarvests covers the full filtered result; Packs contains one page of instances.
     amounts = []
+    total_minutes = None
     for row in result['TotalHarvests'] or []:
         if row['ResourceID'] != resource:
             continue
@@ -91,7 +93,20 @@ async def speech_packs(client, resource, project):
         if not isinstance(unit, str) or not unit.strip():
             raise ValueError('missing unit')
         left = max(Decimal(0), quantity(row['PurchasedAmount']) - quantity(row['CurrentUsage']))
-        amounts.append({'value': format(left, 'f'), 'unit': unit})
+        unit = unit.strip()
+        if unit.lower() in ('小时', '时', 'h', 'hour', 'hours'):
+            minutes = left * 60
+        elif unit.lower() in ('分钟', '分', 'min', 'minute', 'minutes'):
+            minutes = left
+        elif unit.lower() in ('秒', 's', 'second', 'seconds'):
+            minutes = left / 60
+        else:
+            amounts.append({'value': format(left, 'f'), 'unit': unit})
+            continue
+        total_minutes = (total_minutes or Decimal(0)) + minutes
+    if total_minutes is not None:
+        amounts.insert(0, {'value': format(total_minutes.quantize(Decimal('0.1'), rounding=ROUND_HALF_UP), 'f'),
+                          'unit': '分钟'})
     return amounts, '' if amounts else '未查到该项目的预付资源包余额'
 
 
@@ -100,7 +115,7 @@ async def volc_wallet(client):
     return [{'value': format(quantity(result['AvailableBalance']), 'f'), 'unit': 'CNY'}], ''
 
 
-async def read_balance(label, model, scope, query):
+async def read_balance(key, label, model, scope, query):
     amounts = []
     try:
         amounts, note = await query
@@ -115,20 +130,22 @@ async def read_balance(label, model, scope, query):
         note = '暂时无法连接供应商'
     except (KeyError, ValueError, TypeError, InvalidOperation):
         note = '供应商未返回可识别的余额'
-    return {'label': label, 'model': model, 'scope': scope, 'amounts': amounts, 'note': note}
+    return {'key': key, 'label': label, 'model': model, 'scope': scope, 'amounts': amounts, 'note': note}
 
 
 async def provider_balances():
     async with httpx.AsyncClient(timeout=6, follow_redirects=False) as client:
         stream_project = setting('DOUBAO_STREAM_PROJECT', 'default')
         file_project = setting('DOUBAO_VOICE_PROJECT', 'default')
+        model = setting('DEEPSEEK_MODEL','deepseek-flash')
         rows = await asyncio.gather(
-            read_balance('会议问答与纪要', 'DeepSeek · ' + setting('DEEPSEEK_MODEL','deepseek-flash'),
+            read_balance('chat', '会议问答与纪要', 'DeepSeek · ' + model,
                          '问答、纪要生成和改写共用账户余额', deepseek(client)),
-            read_balance('实时转写', '豆包 · 流式识别', f'{stream_project} 项目 · 预付资源包',
+            read_balance('stream', '实时转写', '豆包 · 流式识别', f'{stream_project} 项目 · 预付资源包',
                          speech_packs(client, STREAM_RESOURCE, stream_project)),
-            read_balance('录音转写', '豆包 · 文件识别', f'{file_project} 项目 · 预付资源包',
+            read_balance('file', '录音转写', '豆包 · 文件识别', f'{file_project} 项目 · 预付资源包',
                          speech_packs(client, FILE_RESOURCE, file_project)),
-            read_balance('火山引擎账户', '按量付费', '同一账户下的服务共用余额', volc_wallet(client)),
+            read_balance('wallet', '火山引擎账户', '按量付费', '同一账户下的服务共用余额', volc_wallet(client)),
         )
-    return {'rows': rows, 'checked_at': datetime.now(timezone.utc).isoformat()}
+    report = await asyncio.to_thread(quota_report, model)
+    return {'rows': rows, 'user_quota': report, 'checked_at': datetime.now(timezone.utc).isoformat()}
