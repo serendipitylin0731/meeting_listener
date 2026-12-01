@@ -1,0 +1,57 @@
+name: Desktop installers
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: windows, os: windows-latest, ext: exe}
+          - {platform: macos, os: macos-latest, ext: dmg}
+          - {platform: linux, os: ubuntu-24.04, ext: deb}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: npm run ${{ matrix.platform }}
+      - name: Install Windows package
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $installer = Get-Item out/*.exe
+          $folder = Join-Path $env:RUNNER_TEMP 'ef-installed'
+          $job = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$folder" -Wait -PassThru
+          if ($job.ExitCode -ne 0 -or !(Test-Path "$folder/EvidenceFlow.exe") -or !(Test-Path "$folder/resources/app.asar")) { throw 'Installation failed' }
+      - name: Mount and verify universal macOS application
+        if: matrix.platform == 'macos'
+        run: |
+          mount="$RUNNER_TEMP/ef-volume"
+          mkdir -p "$mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" out/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/EvidenceFlow.app"
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/EvidenceFlow"
+          codesign --verify --deep --strict "$app"
+      - name: Verify Linux package
+        if: matrix.platform == 'linux'
+        run: |
+          test "$(dpkg-deb -f out/*.deb Architecture)" = amd64
+          dpkg-deb -x out/*.deb "$RUNNER_TEMP/ef-installed"
+          test -x "$RUNNER_TEMP/ef-installed/opt/EvidenceFlow/evidenceflow"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.platform }}
+          path: desktop/out/*.${{ matrix.ext }}
+          if-no-files-found: error
+          compression-level: 0

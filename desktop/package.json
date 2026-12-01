@@ -1,0 +1,40 @@
+{
+  "name": "evidenceflow-desktop",
+  "productName": "EvidenceFlow",
+  "version": "1.0.0",
+  "private": true,
+  "description": "会议录音、逐字稿、纪要和问答",
+  "author": "EvidenceFlow <serendipitylin0731@users.noreply.github.com>",
+  "homepage": "https://www.serendipity-lin.cn/",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "windows": "electron-builder --win nsis --x64 --publish never",
+    "macos": "electron-builder --mac dmg --universal --publish never",
+    "linux": "electron-builder --linux deb --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "cn.serendipitylin.meeting.desktop",
+    "directories": { "output": "out" },
+    "files": ["main.cjs", "offline.html", "assets/icon.png"],
+    "icon": "assets/icon.png",
+    "win": { "artifactName": "EvidenceFlow-Windows-${version}-${arch}.${ext}" },
+    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "extendInfo": { "NSMicrophoneUsageDescription": "实时录入会议时需要使用麦克风。" },
+      "artifactName": "EvidenceFlow-macOS-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "category": "Office",
+      "executableName": "evidenceflow",
+      "artifactName": "EvidenceFlow-Linux-${version}-${arch}.${ext}"
+    }
+  }
+}
