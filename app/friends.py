@@ -93,10 +93,12 @@ def accept_friend(peer: str, u=Depends(user)):
 
 
 @router.delete('/api/friends/{peer}')
-def remove_friend(peer: str, u=Depends(user)):
+def remove_friend(peer: str, pending: bool | None = None, u=Depends(user)):
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
         row = relationship(c,u['id'],peer)
+        if pending is not None and pending == bool(row['accepted']):
+            raise HTTPException(409, '好友状态已更新，请重试')
         c.execute('DELETE FROM friendships WHERE id=?', (row['id'],))
     return {'ok': True}
 

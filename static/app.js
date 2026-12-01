@@ -211,6 +211,7 @@ async function boot() {
     if (state.user?.id !== user.id) {
       state.quota = state.billingData = state.billingKind = null;
       state.billingPeriod = 1;
+      state.friendUid = state.shared = null;
       state.page = user.show_plans ? "billing" : "home";
     }
     state.user = user;
@@ -226,6 +227,12 @@ async function boot() {
       await refreshOrder(order);
       return;
     }
+    const peer = params.get("friend"), message = params.get("message");
+    if (/^[a-f0-9]{32}$/.test(peer || "")) {
+      state.friendUid = peer;
+      if (/^[1-9]\d*$/.test(message || "")) return await openFriendShare(Number(message));
+      state.page = "friends";
+    }
     const mid=params.get("meeting"),rid=params.get("recording");
     if(/^[a-f0-9]{32}$/.test(mid||"")) {state.meeting=mid;state.page="meeting";state.tab="summary";if(/^[a-f0-9]{32}$/.test(rid||"")){state.recordingId=rid;state.page="recording";}}
     await render();
@@ -239,6 +246,7 @@ function icon(name, size = 22) {
   const paths = {
     home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
     history: '<path d="M3 11a9 9 0 1 1 3 7M3 4v7h7"/><path d="M12 7v5l3 2"/>',
+    friends: '<circle cx="9" cy="8" r="3.5"/><path d="M2 21v-2a7 7 0 0 1 14 0v2m-1-16a3.5 3.5 0 0 1 0 7m3 3a6 6 0 0 1 4 6"/>',
     wallet:
       '<rect x="3" y="5" width="18" height="15" rx="3"/><path d="M3 8V5a2 2 0 0 1 2-2h12v2M16 11h5v5h-5z"/>',
     upload:
@@ -309,10 +317,11 @@ async function refreshSidebarQuota() {
   return pending.promise;
 }
 function shell() {
-  const selected = ["meeting", "recording"].includes(state.page) ? "meetings" : ["checkout", "purchaseHistory", "usageHistory"].includes(state.page) ? "billing" : state.page;
+  const selected = state.page === "friendShare" ? "friends" : ["meeting", "recording"].includes(state.page) ? "meetings" : ["checkout", "purchaseHistory", "usageHistory"].includes(state.page) ? "billing" : state.page;
   app.innerHTML = `<div class="shell ${appearance.collapsed ? "sidebar-collapsed" : ""}"><aside class="sidebar"><div class="sidebar-heading"><button class="brand brand-button" onclick="go('home')"><span class="mark"><img src="/static/logo.svg" width="27" height="27" alt=""></span><span class="brand-text">EvidenceFlow</span></button><button id="sidebarToggle" class="collapse-toggle" aria-controls="primaryNav" aria-expanded="${!appearance.collapsed}" aria-label="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" title="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" onclick="toggleSidebar()"><span class="collapse-label">收起侧栏</span>${icon("panel", 18)}</button></div><nav class="nav" id="primaryNav" aria-label="主导航">${[
     ["home", "home", "开始会议"],
     ["meetings", "history", "会议记录"],
+    ["friends", "friends", "好友"],
     ["billing", "wallet", "套餐与额度"],
     ...(state.user.developer ? [["admin", "workspace", "用户管理"]] : []),
   ]
@@ -322,7 +331,7 @@ function shell() {
     )
     .join(
       "",
-    )}</nav><div class="sidebar-usage">${sidebarQuota()}</div></aside><main class="main"><header class="topbar"><div class="crumb"><b>${{ home: "开始会议", meetings: "会议记录", meeting: "会议详情", recording: "录音详情", admin: "用户管理", billing: "套餐与额度", checkout: "确认购买", purchaseHistory: "购买记录", usageHistory: "使用记录" }[state.page] || ""}</b></div><div class="header-actions">${themeControl()}<button class="user account-button" aria-label="我的账号" onclick="accountMenu()">${profileAvatar(state.user)}<span class="account-name">${esc(state.user.name)}</span></button></div></header><div class="content" id="content"></div></main></div>`;
+    )}</nav><div class="sidebar-usage">${sidebarQuota()}</div></aside><main class="main"><header class="topbar"><div class="crumb"><b>${{ home: "开始会议", friends: "好友", friendShare: "好友分享", meetings: "会议记录", meeting: "会议详情", recording: "录音详情", admin: "用户管理", billing: "套餐与额度", checkout: "确认购买", purchaseHistory: "购买记录", usageHistory: "使用记录" }[state.page] || ""}</b></div><div class="header-actions">${themeControl()}<button class="user account-button" aria-label="我的账号" onclick="accountMenu()">${profileAvatar(state.user)}<span class="account-name">${esc(state.user.name)}</span></button></div></header><div class="content" id="content"></div></main></div>`;
   refreshSidebarQuota();
 }
 
@@ -333,6 +342,8 @@ async function render() {
   try {
     if (state.page === "home") await home();
     if (state.page === "meetings") await meetings();
+    if (state.page === "friends") await friendsPage();
+    if (state.page === "friendShare") await renderShared();
     if (state.page === "admin") await adminUsers();
     if (state.page === "recording") await recordingDetail();
     if (state.page === "meeting") await meeting();
@@ -351,6 +362,7 @@ async function go(p) {
     toast("请先结束录音");
     return;
   }
+  state.shared = null;
   state.page = p;
   state.meeting = null;
   history.replaceState(null,"",location.pathname);
@@ -544,6 +556,7 @@ function recordingCard(r) {
     pending ? button(r.transcript_kind === "live" ? "精确转写" : "转写", `transcribe('${r.id}')`, "small") : "",
     button("名称 / 标签", `editRecording('${r.id}')`, "light small"),
     button("移到…", `moveRecording('${r.id}')`, "light small"),
+    button("分享给好友", `shareToFriend('recording','${r.id}')`, "light small"),
     button("复制到…", `copyRecording('${r.id}')`, "light small"),
     button("删除", `deleteRecording('${r.id}')`, "danger small"),
   ];
@@ -571,7 +584,7 @@ async function meeting() {
   if (state.meeting !== mid || state.page !== "meeting") return;
   state.currentMeeting = m;
   const records = m.recordings;
-  const actions = button("返回记录","goRecords()")+button("分享","shareMeeting()")+button("合并到…","mergeMeeting()")+button("删除","deleteMeeting()","danger");
+  const actions = button("返回记录","goRecords()")+button("分享码","shareMeeting()")+button("分享给好友",`shareToFriend('meeting','${mid}')`)+button("合并到…","mergeMeeting()")+button("删除","deleteMeeting()","danger");
   let body;
   if (state.tab==="recordings") {
     const tags = [...new Set(records.flatMap(r=>r.tags))].sort();
@@ -1027,8 +1040,11 @@ async function billing() {
   state.billingData = data;
   renderBilling();
   if (owner.show_plans) {
-    await api("/api/me/billing-welcome", { method: "POST" });
-    owner.show_plans = false;
+    // Keep the catalog usable if recording this first visit has to be retried.
+    try {
+      await api("/api/me/billing-welcome", { method: "POST" });
+      owner.show_plans = false;
+    } catch {}
   }
 }
 function setBillingPeriod(n) {
@@ -1313,7 +1329,7 @@ async function recordingDetail() {
   state.currentMeeting=m;state.currentRecording=r;
   const existing=$("#recordDocument");
   if(!existing || existing.dataset.rid!==rid || !!$("#audio")!==r.has_audio) {
-    $("#content").innerHTML=head("",esc(r.title||rid.slice(0,8)),`${esc(r.status)} · ${time((r.duration||0)*1000)}`,button("返回会议","backToMeeting()"))+
+    $("#content").innerHTML=head("",esc(r.title||rid.slice(0,8)),`${esc(r.status)} · ${time((r.duration||0)*1000)}`,`<div class="controls">${button("返回会议","backToMeeting()")}${button("分享给好友",`shareToFriend('recording','${rid}')`)}</div>`)+
       (r.has_audio?audioPlayer(`/api/recordings/${rid}/audio`):"")+`<div id="recordDocument" data-rid="${rid}"></div>${chatDrawer()}`;
   }
   renderRecordingBody(r);
@@ -1355,6 +1371,9 @@ async function openSharedRecording(id) {
   state.sharedTab=id?"transcript":"recordings";
   await renderShared();
 }
+function sharedBase() {
+  return (state.shared.direct ? "/api/friend-shares/" : "/api/shared/") + state.shared.id;
+}
 function paintShared(m) {
   const r=m.recordings.find(x=>x.id===state.sharedRecording);
   const options=r?[["transcript","逐字稿"],["summary","纪要"]]:[["summary","会议纪要"],["recordings",`录音列表 (${m.recordings.length})`]];
@@ -1366,18 +1385,29 @@ function paintShared(m) {
     body=transcriptRows(m.segments.filter(s=>s.recording_id===r.id),true);
   }else{
     const content=(r||m).summary;
-    body=content?`<div class="document-toolbar"><div class="controls">${exportLinks(`/api/shared/${state.shared.id}/summary/export`,r?'?recording_id='+r.id:'')}</div></div><div class="summary">${renderSummary(content,m.segments)}</div>`:empty("暂无纪要");
+    body=content?`<div class="document-toolbar"><div class="controls">${exportLinks(`${sharedBase()}/summary/export`,r?'?recording_id='+r.id:'')}</div></div><div class="summary">${renderSummary(content,m.segments)}</div>`:empty("暂无纪要");
   }
   const doc=$("#sharedDocument");
   if(!doc || doc.dataset.rid!==(r?.id||"")) {
-    app.innerHTML=`<main class="shared-page"><header class="shared-header"><a class="brand" href="/">EvidenceFlow</a>${themeControl()}<span class="pill">只读分享</span></header>
-      ${head("",esc((r||m).title),`有效期至 ${new Date(state.shared.expires).toLocaleString("zh-CN")}`,r?button("返回会议","openSharedRecording(null)"):"")}
-      ${r?.has_audio?audioPlayer(`/api/shared/${state.shared.id}/recordings/${r.id}/audio`):""}<div id="sharedDocument" data-rid="${r?.id||''}"></div></main>`;
+    const direct = state.shared.direct;
+    const back = (r && !m.only_recording ? button("返回会议","openSharedRecording(null)") : "") +
+      (direct ? button("返回对话","backToFriends()") : "");
+    const title = (r||m).title || (r||m).id?.slice(0,8) || "录音";
+    const body = head("",esc(title),direct ? "好友分享 · 只读" : `有效期至 ${new Date(state.shared.expires).toLocaleString("zh-CN")}`,`<div class="controls">${back}</div>`) +
+      (r?.has_audio ? audioPlayer(`${sharedBase()}/recordings/${r.id}/audio`) : "") + `<div id="sharedDocument" data-rid="${r?.id||''}"></div>`;
+    if (direct) $("#content").innerHTML = body;
+    else app.innerHTML = `<main class="shared-page"><header class="shared-header"><a class="brand" href="/">EvidenceFlow</a>${themeControl()}<span class="pill">只读分享</span></header>${body}</main>`;
   }
   $("#sharedDocument").innerHTML=tabs(options,tab,"sharedTabs")+`<section class="card">${body}</section>`;
 }
 async function renderShared() {
-  const m=await api(`/api/shared/${state.shared.id}/meeting`);
+  const share = state.shared;
+  const m = await api(sharedBase()+"/meeting");
+  if (state.shared !== share) return;
+  if (m.only_recording && state.sharedRecording !== m.only_recording) {
+    state.sharedRecording = m.only_recording;
+    state.sharedTab = "transcript";
+  }
   state.sharedMeeting=m;
   paintShared(m);
 }

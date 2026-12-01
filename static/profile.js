@@ -5,12 +5,12 @@ function profileAvatar(person) {
   return `<span class="avatar" aria-hidden="true">${content}</span>`;
 }
 
-async function copyUid() {
+async function copyUid(button) {
   try {
     await navigator.clipboard.writeText(state.user.uid);
     toast("UID 已复制");
   } catch {
-    const field = document.querySelector(".uid-field");
+    const field = button.closest(".uid-row").querySelector(".uid-field");
     field.focus();
     field.select();
     toast("已选中 UID，可手动复制");
@@ -49,7 +49,7 @@ function accountMenu() {
     <button type="button" class="btn light small" onclick="document.getElementById('profileFile').click()">选择头像</button>
     <button type="button" id="clearAvatar" class="link" ${person.avatar_version ? "" : "hidden"}>移除头像</button></div>
     ${field("昵称","name","昵称","text",person.name)}
-    <div class="field"><label for="ownUid">UID</label><div class="uid-row"><input readonly id="ownUid" class="uid-field" value="${esc(person.uid)}"><button type="button" class="btn light small" onclick="copyUid()">复制</button></div></div>
+    <div class="field"><label for="ownUid">UID</label><div class="uid-row"><input readonly id="ownUid" class="uid-field" value="${esc(person.uid)}"><button type="button" class="btn light small" onclick="copyUid(this)">复制</button></div></div>
     <div class="row-sub">${esc(person.email)}</div>
     <div class="controls account-actions"><button type="button" class="btn light" onclick="this.closest('.modal-wrap').remove();logout()">退出登录</button><button type="button" class="btn danger" onclick="this.closest('.modal-wrap').remove();logoutAll()">退出所有设备</button></div></div>`,
     async form => {

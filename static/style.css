@@ -3243,3 +3243,60 @@ html[data-theme="dark"] { --night-glow: #4275b83b; --night-dot: #83b0ed38; }
 .pagehead { flex-wrap: wrap; }
 .pagehead > div { min-width: 0; overflow-wrap: anywhere; }
 .controls.recording-buttons, .pagehead .controls { gap: 10px; }
+
+/* Direct messages */
+.friends-layout {
+  display: grid;
+  grid-template-columns: minmax(208px, .52fr) minmax(0, 1.48fr);
+  gap: 18px;
+  align-items: start;
+}
+.contacts-panel, .conversation { min-width: 0; padding: 20px; }
+.uid-label label, .message-compose label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 7px; }
+.contacts-panel h3 { font-size: 14px; margin: 20px 0 8px; }
+.contact-select, .contact-identity, .contact-request, .conversation-head, .compose-actions {
+  display: flex; align-items: center; gap: 10px;
+}
+.contact-select {
+  width: 100%; min-height: 46px; text-align: left; background: transparent; color: var(--ink);
+  border: 1px solid transparent; border-radius: 9px; padding: 6px 9px; margin: 2px 0;
+}
+.contact-select:hover, .contact-select[aria-pressed="true"] {
+  background: #edf3fd; border-color: #c6d8ef;
+}
+.contact-select .avatar, .contact-identity .avatar { width: 30px; height: 30px; }
+.contact-request { flex-wrap: wrap; justify-content: space-between; padding: 8px 0; }
+.contact-name, .conversation-head strong, .shared-message strong { overflow-wrap: anywhere; }
+.conversation-head { justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.message-log {
+  min-height: 160px; max-height: 48vh; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 12px; padding: 16px 2px;
+}
+.direct-message { max-width: 85%; align-self: flex-start; }
+.direct-message.mine { align-self: flex-end; }
+.direct-message p, .shared-message {
+  border: 1px solid var(--line); border-radius: 11px; padding: 9px 13px;
+  background: #f0f3f8; color: var(--ink); overflow-wrap: anywhere;
+}
+.direct-message p { margin: 0; white-space: pre-wrap; line-height: 1.6; }
+.direct-message.mine :is(p,.shared-message) { background: #e6efff; }
+.direct-message time { display: block; margin-top: 4px; font-size: 11px; color: var(--muted); }
+.direct-message.mine time { text-align: right; }
+.shared-message { display: flex; align-items: center; gap: 10px; text-align: left; max-width: 100%; }
+.shared-message svg { flex-shrink: 0; }
+.shared-message small, .shared-message strong { display: block; }
+.shared-message small { color: var(--muted); margin-bottom: 3px; }
+.message-compose { border-top: 1px solid var(--line); padding-top: 14px; }
+.compose-actions { flex-wrap: wrap; margin-top: 8px; }
+.text-count { margin-left: auto; color: var(--muted); font-size: 12px; }
+.earlier { margin-top: 8px; }
+[data-theme="dark"] .contact-select:is(:hover,[aria-pressed="true"]),
+[data-theme="dark"] .direct-message.mine :is(p,.shared-message) { background: #253b59; border-color: #48658e; }
+[data-theme="dark"] .direct-message :is(p,.shared-message) { background: #202c3b; }
+@media (max-width: 760px) {
+  .friends-layout { grid-template-columns: minmax(0,1fr); }
+  .contacts-panel, .conversation { padding: 16px; }
+  .compose-actions { row-gap: 10px; }
+}
+
+.contact-name small { display: block; color: var(--muted); font-size: 11px; }
