@@ -393,10 +393,10 @@ def test_temporary_test_plan_is_opt_in_and_paid_order_survives_disable(client,mo
 
 
 @pytest.mark.parametrize(('platform', 'filename', 'media_type'), [
-    ('android', 'EvidenceFlow-Android-1.0.1.apk', 'application/vnd.android.package-archive'),
-    ('windows', 'EvidenceFlow-Windows-1.0.0-x64.exe', 'application/vnd.microsoft.portable-executable'),
-    ('macos', 'EvidenceFlow-macOS-1.0.0-universal.dmg', 'application/x-apple-diskimage'),
-    ('linux', 'EvidenceFlow-Linux-1.0.0-amd64.deb', 'application/vnd.debian.binary-package'),
+    ('android', 'EvidenceFlow-Android-1.0.2.apk', 'application/vnd.android.package-archive'),
+    ('windows', 'EvidenceFlow-Windows-1.0.1-x64.exe', 'application/vnd.microsoft.portable-executable'),
+    ('macos', 'EvidenceFlow-macOS-1.0.1-universal.dmg', 'application/x-apple-diskimage'),
+    ('linux', 'EvidenceFlow-Linux-1.0.1-amd64.deb', 'application/vnd.debian.binary-package'),
 ])
 def test_public_installer_download(client, tmp_path, monkeypatch, platform, filename, media_type):
     from app import main
@@ -421,7 +421,7 @@ def test_downloads_only_serve_named_installers(client, tmp_path, monkeypatch):
     monkeypatch.setattr(main, 'RELEASE_DIR', tmp_path)
     private = tmp_path / 'evidenceflow-private.tar'
     private.write_bytes(b'private test data')
-    (tmp_path / 'EvidenceFlow-Windows-1.0.0-x64.exe').symlink_to(private)
+    (tmp_path / 'EvidenceFlow-Windows-1.0.1-x64.exe').symlink_to(private)
     for path in ('windows', private.name, 'android/' + private.name,
                  '%2e%2e%2frelease%2f' + private.name, 'ios'):
         assert client.get('/download/' + path).status_code == 404

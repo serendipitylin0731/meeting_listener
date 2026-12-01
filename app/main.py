@@ -694,10 +694,10 @@ async def alipay_notify(request:Request):
 
 RELEASE_DIR = Path(__file__).resolve().parents[1] / 'release'
 INSTALLERS = {
-    'android': ('EvidenceFlow-Android-1.0.1.apk', 'application/vnd.android.package-archive'),
-    'windows': ('EvidenceFlow-Windows-1.0.0-x64.exe', 'application/vnd.microsoft.portable-executable'),
-    'macos': ('EvidenceFlow-macOS-1.0.0-universal.dmg', 'application/x-apple-diskimage'),
-    'linux': ('EvidenceFlow-Linux-1.0.0-amd64.deb', 'application/vnd.debian.binary-package'),
+    'android': ('EvidenceFlow-Android-1.0.2.apk', 'application/vnd.android.package-archive'),
+    'windows': ('EvidenceFlow-Windows-1.0.1-x64.exe', 'application/vnd.microsoft.portable-executable'),
+    'macos': ('EvidenceFlow-macOS-1.0.1-universal.dmg', 'application/x-apple-diskimage'),
+    'linux': ('EvidenceFlow-Linux-1.0.1-amd64.deb', 'application/vnd.debian.binary-package'),
 }
 
 @app.api_route('/download/{platform}', methods=['GET', 'HEAD'])
