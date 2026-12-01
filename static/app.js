@@ -269,16 +269,8 @@ function sidebarQuota() {
   const q = state.quota,
     sub = q?.display_bucket === "subscription",
     bucket = q?.display_bucket || "package",
-    minutes = q
-      ? Number(q.display.minutes).toLocaleString("zh-CN", {
-          maximumFractionDigits: 1,
-        })
-      : "—",
-    ai = q
-      ? Number(q.display.points).toLocaleString("zh-CN", {
-          maximumFractionDigits: 3,
-        })
-      : "—",
+    minutes = q ? formatMinutes(q.display.minutes) : "—",
+    ai = q ? formatCredits(q.display.points) : "—",
     mp = q?.bucket_percent.subscription.minutes || 0,
     ap = q?.ai_remaining_percent.subscription || 0,
     description = `${sub ? "订阅" : "额度包"}：${minutes} minutes，${ai} credits；查看套餐`;
@@ -1028,8 +1020,14 @@ const tierRank = {
 };
 const currentSubscription = (b) => b.periods.find((p) => p.active);
 function billingScopePicker() { return ""; }
+function formatMinutes(value) {
+  return value.toLocaleString("zh-CN", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+function formatCredits(value) {
+  return value.toLocaleString("zh-CN", { maximumFractionDigits: 0 });
+}
 function points(tokens) {
-  return (tokens / (state.billingData?.tokens_per_point || 1000)).toLocaleString("zh-CN", { maximumFractionDigits: 3 });
+  return formatCredits(tokens / (state.billingData?.tokens_per_point || 1000));
 }
 async function billing() {
   const owner = state.user;
@@ -1074,7 +1072,7 @@ function renderBilling() {
   const history = `<div class="controls">${billingScopePicker()}${b.can_purchase ? button("购买记录", "go('purchaseHistory')") : ""}${button("使用记录", "go('usageHistory')")}</div>`;
   $("#content").innerHTML =
     head("", "当前剩余额度", "", history) +
-    `<div class="billing-type-switch ${kind === "package" ? "show-packages" : ""}" role="tablist" aria-label="购买类型"><span class="switch-thumb"></span><button role="tab" aria-selected="${kind === "subscription"}" onclick="setBillingKind('subscription')">月度订阅</button><button role="tab" aria-selected="${kind === "package"}" onclick="setBillingKind('package')">按量额度包</button></div><section class="card selected-balance ${kind === "subscription" ? "subscription-balance" : ""}"><div class="balance-card-label"><strong>${kind === "subscription" ? "本期订阅" : "按量额度包"}</strong><span class="pill">${kind === "subscription" ? "优先使用" : "永久有效 · 可叠加"}</span></div><div class="absolute-balances"><div><strong>${balance.minutes}</strong><span>分钟</span></div><div><strong>${points(balance.tokens)}</strong><span>AI 积分</span></div></div>${kind === "subscription" ? `<div class="ai-meter-label"><span>${active ? `本期至 ${fmt(active.ends)}` : "暂无有效订阅"}</span><span>AI 剩余 ${aiPercent(percent)}</span></div><div class="ai-meter"><i style="width:${percent}%"></i></div>` : ""}</section>${!b.can_purchase ? '<p class="notice">当前账户不可购买。</p>' : !b.payment_enabled ? '<p class="notice">收款暂不可用。</p>' : b.payment_sandbox ? '<p class="notice">沙箱测试环境。</p>' : ""}<section class="billing-module"><div class="section-head module-heading"><h2>${kind === "subscription" ? "月度订阅" : "按量额度包"}</h2>${kind === "subscription" ? `<div class="period-switch" role="group" aria-label="订阅付款周期">${[1, 6, 12].map((n) => `<button class="${n === months ? "active" : ""}" aria-pressed="${n === months}" onclick="setBillingPeriod(${n})">${periodName(n)}</button>`).join("")}</div>` : '<span class="pill">不设有效期</span>'}</div><div class="grid plan-grid flexible-plans">${plans
+    `<div class="billing-type-switch ${kind === "package" ? "show-packages" : ""}" role="tablist" aria-label="购买类型"><span class="switch-thumb"></span><button role="tab" aria-selected="${kind === "subscription"}" onclick="setBillingKind('subscription')">月度订阅</button><button role="tab" aria-selected="${kind === "package"}" onclick="setBillingKind('package')">按量额度包</button></div><section class="card selected-balance ${kind === "subscription" ? "subscription-balance" : ""}"><div class="balance-card-label"><strong>${kind === "subscription" ? "本期订阅" : "按量额度包"}</strong><span class="pill">${kind === "subscription" ? "优先使用" : "永久有效 · 可叠加"}</span></div><div class="absolute-balances"><div><strong>${formatMinutes(balance.minutes)}</strong><span>分钟</span></div><div><strong>${points(balance.tokens)}</strong><span>AI 积分</span></div></div>${kind === "subscription" ? `<div class="ai-meter-label"><span>${active ? `本期至 ${fmt(active.ends)}` : "暂无有效订阅"}</span><span>AI 剩余 ${aiPercent(percent)}</span></div><div class="ai-meter"><i style="width:${percent}%"></i></div>` : ""}</section>${!b.can_purchase ? '<p class="notice">当前账户不可购买。</p>' : !b.payment_enabled ? '<p class="notice">收款暂不可用。</p>' : b.payment_sandbox ? '<p class="notice">沙箱测试环境。</p>' : ""}<section class="billing-module"><div class="section-head module-heading"><h2>${kind === "subscription" ? "月度订阅" : "按量额度包"}</h2>${kind === "subscription" ? `<div class="period-switch" role="group" aria-label="订阅付款周期">${[1, 6, 12].map((n) => `<button class="${n === months ? "active" : ""}" aria-pressed="${n === months}" onclick="setBillingPeriod(${n})">${periodName(n)}</button>`).join("")}</div>` : '<span class="pill">不设有效期</span>'}</div><div class="grid plan-grid flexible-plans">${plans
       .map(([id, p], i) => {
         const rank = tierRank[p.tier] || 0,
           disabled =
@@ -1087,7 +1085,7 @@ function renderBilling() {
             kind === "subscription" &&
             active &&
             rank > (tierRank[active.tier] || 0);
-        return `<article class="card plan-card ${i === plans.length - 1 ? "recommended" : ""}"><div class="plan-topline"><span class="pill">${kind === "subscription" ? periodName(months) : "永久有效"}</span></div><h3>${esc(p.name)}</h3><div class="price">¥${money(p.price)} <small>/ ${kind === "subscription" ? (months === 1 ? "月" : months === 6 ? "半年" : "年") : "包"}</small></div><p class="price-equivalent">${kind === "subscription" && months > 1 ? `折合 ¥${(p.price / 100 / months).toFixed(2)} / 月` : "一次性支付"}</p><ul class="plan-benefits"><li>${icon("check", 17)}${kind === "subscription" ? "每月 " : ""}${p.minutes} 分钟转写</li><li>${icon("check", 17)}${kind === "subscription" ? "每月 " : ""}${points(p.tokens)} AI 积分</li><li>${icon("check", 17)}${kind === "subscription" ? (p.ai_multiplier === 1 ? "可与 AI 交流会议细节" : `AI 用量为轻享的 ${p.ai_multiplier} 倍`) : "可叠加，永久有效"}</li></ul><button class="btn ${i === plans.length - 1 ? "" : "light"} full" ${disabled ? "disabled" : ""} onclick="openCheckout('${id}')">${disabled ? (b.can_purchase ? "低于当前档位" : "联系管理员") : renew ? "延长订阅" : upgrade ? "升级订阅" : kind === "subscription" ? "选择订阅" : "购买额度包"}</button></article>`;
+        return `<article class="card plan-card ${i === plans.length - 1 ? "recommended" : ""}"><div class="plan-topline"><span class="pill">${kind === "subscription" ? periodName(months) : "永久有效"}</span></div><h3>${esc(p.name)}</h3><div class="price">¥${money(p.price)} <small>/ ${kind === "subscription" ? (months === 1 ? "月" : months === 6 ? "半年" : "年") : "包"}</small></div><p class="price-equivalent">${kind === "subscription" && months > 1 ? `折合 ¥${(p.price / 100 / months).toFixed(2)} / 月` : "一次性支付"}</p><ul class="plan-benefits"><li>${icon("check", 17)}${kind === "subscription" ? "每月 " : ""}${formatMinutes(p.minutes)} 分钟转写</li><li>${icon("check", 17)}${kind === "subscription" ? "每月 " : ""}${points(p.tokens)} AI 积分</li><li>${icon("check", 17)}${kind === "subscription" ? (p.ai_multiplier === 1 ? "可与 AI 交流会议细节" : `AI 用量为轻享的 ${p.ai_multiplier} 倍`) : "可叠加，永久有效"}</li></ul><button class="btn ${i === plans.length - 1 ? "" : "light"} full" ${disabled ? "disabled" : ""} onclick="openCheckout('${id}')">${disabled ? (b.can_purchase ? "低于当前档位" : "联系管理员") : renew ? "延长订阅" : upgrade ? "升级订阅" : kind === "subscription" ? "选择订阅" : "购买额度包"}</button></article>`;
       })
       .join(
         "",
@@ -1113,7 +1111,7 @@ async function usageHistory() {
   const b = await api(scoped("/api/billing"));
   $("#content").innerHTML =
     head("", "使用记录", "", button("返回额度", "go('billing')")) +
-    `<div class="card">${b.usage.length ? b.usage.map((x) => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.description)}</div><div class="row-sub">${fmt(x.created)}${x.refunded ? ` · 已退还 ${x.kind === "minutes" ? x.refunded + " 分钟" : points(x.refunded) + " 积分"}` : ""}</div></div><span>−${x.kind === "minutes" ? x.amount + " 分钟" : points(x.amount) + " 积分"}</span></div>`).join("") : empty("暂无使用记录")}</div>`;
+    `<div class="card">${b.usage.length ? b.usage.map((x) => `<div class="row"><div class="row-main"><div class="row-title">${esc(x.description)}</div><div class="row-sub">${fmt(x.created)}${x.refunded ? ` · 已退还 ${x.kind === "minutes" ? formatMinutes(x.refunded) + " 分钟" : points(x.refunded) + " 积分"}` : ""}</div></div><span>−${x.kind === "minutes" ? formatMinutes(x.amount) + " 分钟" : points(x.amount) + " 积分"}</span></div>`).join("") : empty("暂无使用记录")}</div>`;
 }
 async function openCheckout(plan) {
   state.plan = plan;
@@ -1166,7 +1164,7 @@ async function checkout() {
             : "付款后叠加到账，永久有效。";
   $("#content").innerHTML =
     head("", "确认购买", "", button("返回额度", "go('billing')")) +
-    `<div class="detail-grid checkout-grid"><div class="card"><span class="pill">${sub ? "月度订阅" : "按量额度包"}</span><h2>${esc(q.name)}</h2>${higher ? `<div class="field"><label>升级方式</label><select aria-label="升级方式" onchange="changeCheckoutMode(this.value)"><option value="upgrade" ${upgrade ? "selected" : ""}>本期补差价 · 保留到期日</option><option value="restart" ${restart ? "selected" : ""}>全款重开周期 · 保留余量</option></select></div>` : ""}<div class="row"><strong>${upgrade ? "新增转写" : "录音转写"}</strong><span class="row-main"></span><span>${upgrade ? d.add_minutes : q.minutes} 分钟${sub && !upgrade ? " / 月" : ""}</span></div><div class="row"><strong>${upgrade ? "新增 AI" : "AI 额度"}</strong><span class="row-main"></span><span>${upgrade ? points(d.add_tokens) : q.points} 积分${sub && !upgrade ? " / 月" : ""}</span></div>${restart ? `<div class="row"><strong>预计结转</strong><span class="row-main"></span><span>${d.carry_minutes} 分钟 · ${points(d.carry_tokens)} 积分</span></div>` : ""}<p class="notice checkout-notice">${notice}</p>${upgrade ? '<p class="module-note">差价按剩余时间计算，预付折扣按实付均摊。最低差价 ¥1；分钟向下取至 0.5 分钟。报价有效期 15 分钟。</p>' : ""}</div><aside class="card payment-card"><h3>${upgrade ? "本期补差" : "实付金额"}</h3><div class="price">¥${money(q.amount)}</div><p class="subtitle">支付宝支付</p><button class="btn full" ${b.payment_enabled && b.can_purchase ? "" : "disabled"} onclick="buy(state.plan)">${b.payment_sandbox ? "沙箱支付" : "前往支付宝"}</button></aside></div>`;
+    `<div class="detail-grid checkout-grid"><div class="card"><span class="pill">${sub ? "月度订阅" : "按量额度包"}</span><h2>${esc(q.name)}</h2>${higher ? `<div class="field"><label>升级方式</label><select aria-label="升级方式" onchange="changeCheckoutMode(this.value)"><option value="upgrade" ${upgrade ? "selected" : ""}>本期补差价 · 保留到期日</option><option value="restart" ${restart ? "selected" : ""}>全款重开周期 · 保留余量</option></select></div>` : ""}<div class="row"><strong>${upgrade ? "新增转写" : "录音转写"}</strong><span class="row-main"></span><span>${formatMinutes(upgrade ? d.add_minutes : q.minutes)} 分钟${sub && !upgrade ? " / 月" : ""}</span></div><div class="row"><strong>${upgrade ? "新增 AI" : "AI 额度"}</strong><span class="row-main"></span><span>${upgrade ? points(d.add_tokens) : formatCredits(q.points)} 积分${sub && !upgrade ? " / 月" : ""}</span></div>${restart ? `<div class="row"><strong>预计结转</strong><span class="row-main"></span><span>${formatMinutes(d.carry_minutes)} 分钟 · ${points(d.carry_tokens)} 积分</span></div>` : ""}<p class="notice checkout-notice">${notice}</p>${upgrade ? '<p class="module-note">差价按剩余时间计算，预付折扣按实付均摊。最低差价 ¥1；分钟向下取至 0.5 分钟。报价有效期 15 分钟。</p>' : ""}</div><aside class="card payment-card"><h3>${upgrade ? "本期补差" : "实付金额"}</h3><div class="price">¥${money(q.amount)}</div><p class="subtitle">支付宝支付</p><button class="btn full" ${b.payment_enabled && b.can_purchase ? "" : "disabled"} onclick="buy(state.plan)">${b.payment_sandbox ? "沙箱支付" : "前往支付宝"}</button></aside></div>`;
 }
 async function buy(plan) {
   try {
@@ -1400,7 +1398,7 @@ async function sharedSeek(ms,rid,id) {
 async function adminUsers(offset=0) {
   if(!state.user.developer)return;
   const q=state.adminSearch||'',r=await api(`/api/admin/users?q=${encodeURIComponent(q)}&offset=${offset}`);state.adminUsers=r.users;
-  $('#content').innerHTML=head('','用户管理',`${r.total} 位用户`,button('操作记录','adminAudit()'))+`<form id="userSearch" class="history-toolbar"><input name="q" aria-label="搜索用户" value="${esc(q)}" placeholder="邮箱或昵称"><button class="btn">搜索</button></form><div class="card admin-list">${r.users.map(u=>`<article class="admin-user"><div><strong>${esc(u.name)}</strong><p>${esc(u.email)}</p><small>${u.developer?'开发者 · 无限额度':`${u.balance.minutes} 分钟 · ${u.points} 积分`}${u.disabled?' · 已停用':''}</small></div><div class="controls">${!u.developer?button('发放额度',`adminGrant('${u.id}')`,'small'):''}${button('修改昵称',`adminRename('${u.id}')`,'light small')}${!u.developer?button(u.disabled?'启用':'停用',`adminToggle('${u.id}',${!u.disabled})`,'light small'):''}${button('退出所有设备',`adminRevoke('${u.id}')`,'light small')}${button('重置密码',`adminPassword('${u.id}')`,'light small')}</div></article>`).join('')}</div><div class="controls">${offset?button('上一页',`adminUsers(${Math.max(0,offset-50)})`):''}${offset+50<r.total?button('下一页',`adminUsers(${offset+50})`):''}</div>`;
+  $('#content').innerHTML=head('','用户管理',`${r.total} 位用户`,button('操作记录','adminAudit()'))+`<form id="userSearch" class="history-toolbar"><input name="q" aria-label="搜索用户" value="${esc(q)}" placeholder="邮箱或昵称"><button class="btn">搜索</button></form><div class="card admin-list">${r.users.map(u=>`<article class="admin-user"><div><strong>${esc(u.name)}</strong><p>${esc(u.email)}</p><small>${u.developer?'开发者 · 无限额度':`${formatMinutes(u.balance.minutes)} 分钟 · ${formatCredits(u.points)} 积分`}${u.disabled?' · 已停用':''}</small></div><div class="controls">${!u.developer?button('发放额度',`adminGrant('${u.id}')`,'small'):''}${button('修改昵称',`adminRename('${u.id}')`,'light small')}${!u.developer?button(u.disabled?'启用':'停用',`adminToggle('${u.id}',${!u.disabled})`,'light small'):''}${button('退出所有设备',`adminRevoke('${u.id}')`,'light small')}${button('重置密码',`adminPassword('${u.id}')`,'light small')}</div></article>`).join('')}</div><div class="controls">${offset?button('上一页',`adminUsers(${Math.max(0,offset-50)})`):''}${offset+50<r.total?button('下一页',`adminUsers(${offset+50})`):''}</div>`;
   $('#userSearch').onsubmit=e=>{e.preventDefault();state.adminSearch=e.target.elements.q.value;adminUsers()};
 }
 function adminGrant(id) { const u=state.adminUsers.find(x=>x.id===id),key=crypto.randomUUID();modal('发放额度',`<p>${esc(u.email)}</p>${field('转写分钟','minutes','','number','0')}${field('AI 积分','points','','number','0')}${field('备注','reason','','text','开发者发放')}`,async f=>{await api(`/api/admin/users/${id}/credits`,{method:'POST',body:{request_key:key,minutes:f.get('minutes'),points:f.get('points'),reason:f.get('reason')}});toast('额度已发放，永久有效');await adminUsers()},'发放');$('#field-minutes').step='0.5';$('#field-minutes').min='0';$('#field-points').step='0.001';$('#field-points').min='0'; }
