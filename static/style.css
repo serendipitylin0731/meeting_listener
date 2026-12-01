@@ -3017,3 +3017,27 @@ html[data-theme="dark"] .qa-drawer{background:#192231}
 .shared-recordings{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:24px}
 .shared-page .card>h2{margin-top:22px}
 @media(max-width:600px){.shared-page{padding:18px}.shared-page .pagehead{align-items:flex-start}.shared-header .pill{display:none}}
+
+.record-title-line,.batch-tools,.inline-speaker{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.record-title-line .recording-title{overflow-wrap:anywhere}
+.record-title-line .tag-chip{margin:0}
+.recording-buttons{margin-top:12px}
+.audio-panel{margin:0 0 16px;padding:10px 16px}
+.audio-panel .audio{display:block;width:100%;margin:0}
+.batch-tools{margin:8px 0 16px;justify-content:space-between}
+.batch-tools label{display:inline-flex;align-items:center;gap:6px}
+.segment-select,.batch-tools input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:#527bc2}
+.inline-speaker{margin:8px 0}
+.inline-speaker input,.inline-speaker select{width:auto;max-width:100%;min-height:36px}
+.segment:target,.segment:focus-within{border-color:#7fa5db}
+.qa-drawer{position:fixed;left:auto;top:auto;right:24px;bottom:24px;z-index:9;width:54px;height:54px;max-width:calc(100vw - 32px);border-radius:50%;background:#335890;box-shadow:0 6px 20px #162c5226}
+.qa-drawer:not(.is-open) .qa-toggle{height:100%;display:grid;place-items:center;color:white;padding:0}
+.qa-drawer:not(.is-open) .qa-toggle span{display:none}
+.ai-ball{font-size:19px;line-height:1}
+.qa-drawer.is-open{height:auto;width:min(390px,calc(100vw - 32px));max-height:calc(100dvh - 48px);border-radius:16px;background:var(--surface,#fff);display:flex;flex-direction:column}
+.qa-drawer.is-open .ai-ball{display:none}
+.qa-drawer.is-open .qa-body{min-height:0;max-height:calc(100dvh - 112px);overflow:auto}
+.qa-drawer.is-open .chat{min-height:min(120px,20dvh);max-height:40dvh}
+.qa-drawer .qa-toggle:focus-visible{outline:2px solid #86b9ff;outline-offset:-4px}
+html[data-theme=dark] .qa-drawer:not(.is-open){background:#42659c}
+@media(max-width:600px){.qa-drawer{right:16px;bottom:16px}.inline-speaker input{width:100%}.batch-tools{font-size:13px}}
