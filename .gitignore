@@ -9,3 +9,4 @@ vendor/ffmpeg/x86_64/
 vendor/ffmpeg/aarch64/
 release/
 vendor/wheels/
+static/android/
