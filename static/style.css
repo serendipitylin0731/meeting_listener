@@ -1768,9 +1768,6 @@ input[hidden] {
   .meeting-item .row-sub {
     font-size: 11px;
   }
-  .meeting-item > .badge {
-    font-size: 10px;
-  }
   .meeting-item > svg {
     display: none;
   }
