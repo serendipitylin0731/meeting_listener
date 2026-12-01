@@ -8,5 +8,6 @@ data/
 vendor/ffmpeg/x86_64/
 vendor/ffmpeg/aarch64/
 release/
+/deliver/
 vendor/wheels/
 static/android/
