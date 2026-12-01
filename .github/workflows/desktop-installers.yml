@@ -1,5 +1,11 @@
 name: Desktop installers
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      draft_tag:
+        description: Existing draft release to receive the verified installers (optional)
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
@@ -41,7 +47,7 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" out/*.dmg
           trap 'hdiutil detach "$mount"' EXIT
           app="$mount/EvidenceFlow.app"
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/EvidenceFlow"
+          lipo "$app/Contents/MacOS/EvidenceFlow" -verify_arch arm64 x86_64
           codesign --verify --deep --strict "$app"
       - name: Verify Linux package
         if: matrix.platform == 'linux'
@@ -55,3 +61,27 @@ jobs:
           path: desktop/out/*.${{ matrix.ext }}
           if-no-files-found: error
           compression-level: 0
+  attach:
+    needs: build
+    if: inputs.draft_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          merge-multiple: true
+          path: installers
+      - name: Attach all three installers to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.draft_tag }}
+        run: |
+          [[ "$TAG" =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          files=(installers/*.exe installers/*.dmg installers/*.deb)
+          for file in "${files[@]}"; do test -s "$file"; done
+          gh release upload "$TAG" "${files[@]}" --clobber

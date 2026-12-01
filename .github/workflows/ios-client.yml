@@ -16,7 +16,7 @@ jobs:
           xcodebuild -quiet -project EvidenceFlow.xcodeproj -scheme EvidenceFlow -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
           mkdir -p build/archive/Payload
           ditto build/Build/Products/Release-iphoneos/EvidenceFlow.app build/archive/Payload/EvidenceFlow.app
-          lipo -verify_arch arm64 build/archive/Payload/EvidenceFlow.app/EvidenceFlow
+          lipo build/archive/Payload/EvidenceFlow.app/EvidenceFlow -verify_arch arm64
           cd build/archive
           ditto -c -k --keepParent Payload EvidenceFlow-iOS-1.0.0-unsigned.ipa
       - name: Start iPhone simulator
