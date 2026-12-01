@@ -133,6 +133,7 @@ def init():
         CREATE TABLE IF NOT EXISTS share_sessions(id TEXT PRIMARY KEY,share_id TEXT NOT NULL REFERENCES meeting_shares(id) ON DELETE CASCADE,expires TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS admin_audit(id TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES users(id),target_id TEXT NOT NULL REFERENCES users(id),action TEXT NOT NULL,details TEXT NOT NULL,created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS admin_grants(request_key TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES users(id),target_id TEXT NOT NULL REFERENCES users(id),entitlement_id TEXT NOT NULL REFERENCES entitlements(id),minutes REAL NOT NULL,tokens INTEGER NOT NULL,reason TEXT NOT NULL,created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS billing_welcomes(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS schema_changes(version TEXT PRIMARY KEY,created TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS shares_meeting ON meeting_shares(meeting_id);
         """)

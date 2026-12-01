@@ -110,7 +110,17 @@ def logout_all(response:__import__('fastapi').Response,u=Depends(user)):
 @app.get('/api/me')
 def me(u=Depends(user)):
     with db() as c:
-        c.execute('BEGIN IMMEDIATE'); return {**u,'balance':balance(c,u['id'])}
+        c.execute('BEGIN IMMEDIATE')
+        available = balance(c, u['id'])
+        show_plans = (not u['developer'] and not any(available.values()) and
+                      not c.execute('SELECT 1 FROM billing_welcomes WHERE user_id=?', (u['id'],)).fetchone())
+        return {**u, 'balance': available, 'show_plans': bool(show_plans)}
+
+@app.post('/api/me/billing-welcome')
+def saw_plans(u=Depends(user)):
+    with db() as c:
+        c.execute('INSERT OR IGNORE INTO billing_welcomes VALUES(?)', (u['id'],))
+    return {'ok': True}
 
 @app.get('/api/workspaces')
 def workspaces(u=Depends(user)):

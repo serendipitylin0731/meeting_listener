@@ -208,7 +208,11 @@ async function boot() {
   if (location.hash.startsWith("#share=")) {try{return await openShared(decodeURIComponent(location.hash.slice(7)))}catch(e){app.innerHTML=`<main class="shared-view"><h1>分享不可用</h1><p>${esc(e.message)}</p><button class="btn" onclick="location.assign('/')">返回</button></main>`;return;}}
   try {
     const user = await api("/api/me");
-    if (state.user?.id !== user.id) state.quota = null;
+    if (state.user?.id !== user.id) {
+      state.quota = state.billingData = state.billingKind = null;
+      state.billingPeriod = 1;
+      state.page = user.show_plans ? "billing" : "home";
+    }
     state.user = user;
     const params = new URLSearchParams(location.search),
       order = params.get("order");
@@ -261,8 +265,7 @@ function icon(name, size = 22) {
 }
 function scoped(url) { return url; }
 function sidebarQuota() {
-  if (state.user?.developer) return `<button id="sidebarQuota" class="sidebar-quota" onclick="go('billing')" title="开发者 · 无限额度">${icon("spark",25)}<span class="quota-details"><strong>开发者</strong><span>转写 ∞ · AI ∞</span></span></button>`;
-  if (state.user?.developer) return `<button id="sidebarQuota" class="sidebar-quota" onclick="go('billing')" title="开发者 · 无限额度">${icon("spark",25)}<span class="quota-details"><strong>开发者</strong><span>转写 ∞ · AI ∞</span></span></button>`;
+  if (state.user?.developer) return `<button id="sidebarQuota" class="sidebar-quota" onclick="go('billing')" title="开发者 · 无限额度">${icon("spark",25)}<span class="quota-details"><strong>开发者</strong><span>∞ minutes · ∞ credits</span></span></button>`;
   const q = state.quota,
     sub = q?.display_bucket === "subscription",
     bucket = q?.display_bucket || "package",
@@ -278,13 +281,13 @@ function sidebarQuota() {
       : "—",
     mp = q?.bucket_percent.subscription.minutes || 0,
     ap = q?.ai_remaining_percent.subscription || 0,
-    description = `${sub ? "订阅" : "额度包"}：${minutes} 分钟，${ai} 积分；查看套餐`;
+    description = `${sub ? "订阅" : "额度包"}：${minutes} minutes，${ai} credits；查看套餐`;
   const track = (v, label) =>
     `<span class="quota-track" role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${v}"><i style="width:${v}%"></i></span>`;
   const ring = sub
     ? `<svg width="36" height="36" viewBox="0 0 36 36"><circle class="quota-ring-track" cx="18" cy="18" r="14"/><circle class="quota-ring-minutes" cx="18" cy="18" r="14" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${100 - mp}"/><circle class="quota-ring-track" cx="18" cy="18" r="8"/><circle class="quota-ring-ai" cx="18" cy="18" r="8" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${100 - ap}"/></svg>`
     : icon("wallet", 25);
-  return `<button id="sidebarQuota" class="sidebar-quota" onclick="go('billing')" aria-label="${description}" title="${description}"><span class="quota-rings ${sub ? "" : "quota-absolute"}" aria-hidden="true">${ring}</span><span class="quota-details"><span class="quota-title">${sub ? "本期订阅" : "按量额度包"}${icon("chevron", 14)}</span><span class="quota-resource"><span class="quota-resource-label"><span>转写</span><strong>${minutes}<small> 分钟</small></strong></span>${sub ? track(mp, "订阅转写剩余比例") : ""}</span><span class="quota-resource"><span class="quota-resource-label"><span>AI</span><strong>${ai}<small> 积分</small></strong></span>${sub ? track(ap, "订阅 AI 剩余比例") : ""}</span></span></button>`;
+  return `<button id="sidebarQuota" class="sidebar-quota" onclick="go('billing')" aria-label="${description}" title="${description}"><span class="quota-rings ${sub ? "" : "quota-absolute"}" aria-hidden="true">${ring}</span><span class="quota-details"><span class="quota-title">${sub ? "本期订阅" : "按量额度包"}${icon("chevron", 14)}</span><span class="quota-resource"><span class="quota-resource-label"><span>转写</span><strong>${minutes}<small> minutes</small></strong></span>${sub ? track(mp, "订阅转写剩余比例") : ""}</span><span class="quota-resource"><span class="quota-resource-label"><span>AI</span><strong>${ai}<small> credits</small></strong></span>${sub ? track(ap, "订阅 AI 剩余比例") : ""}</span></span></button>`;
 }
 
 function renderSidebarQuota() {
@@ -1025,7 +1028,20 @@ const tierRank = {
 };
 const currentSubscription = (b) => b.periods.find((p) => p.active);
 function billingScopePicker() { return ""; }
-async function billing() { state.billingData = await api("/api/billing"); renderBilling(); }
+function points(tokens) {
+  return (tokens / (state.billingData?.tokens_per_point || 1000)).toLocaleString("zh-CN", { maximumFractionDigits: 3 });
+}
+async function billing() {
+  const owner = state.user;
+  const data = await api("/api/billing");
+  if (state.page !== "billing" || state.user !== owner) return;
+  state.billingData = data;
+  renderBilling();
+  if (owner.show_plans) {
+    await api("/api/me/billing-welcome", { method: "POST" });
+    owner.show_plans = false;
+  }
+}
 function setBillingPeriod(n) {
   state.billingPeriod = n;
   renderBilling();
