@@ -19,16 +19,27 @@ jobs:
           lipo build/archive/Payload/EvidenceFlow.app/EvidenceFlow -verify_arch arm64
           cd build/archive
           ditto -c -k --keepParent Payload EvidenceFlow-iOS-1.0.0-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned
+          path: ios/build/archive/*.ipa
+          if-no-files-found: error
       - name: Start iPhone simulator
         run: |
           xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
           udid=$(python3 -c "import json,sys; devices=json.load(open(sys.argv[1]))['devices']; print(next(d['udid'] for k in sorted(devices,reverse=True) if '.iOS-' in k for d in devices[k] if d['name'].startswith('iPhone')))" "$RUNNER_TEMP/devices.json")
           echo "EF_SIM=$udid" >> "$GITHUB_ENV"
           xcrun simctl boot "$udid"
-      - name: Install and launch simulator build
+      - name: Build simulator client
         run: |
-          xcodebuild -quiet -project EvidenceFlow.xcodeproj -scheme EvidenceFlow -configuration Release -destination "id=$EF_SIM" -derivedDataPath build CODE_SIGN_IDENTITY=- build
+          xcodebuild -quiet -project EvidenceFlow.xcodeproj -scheme EvidenceFlow -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGN_IDENTITY=- build
+      - name: Wait for iPhone to finish booting
+        timeout-minutes: 12
+        run: |
           xcrun simctl bootstatus "$EF_SIM" -b
+      - name: Install and launch simulator build
+        timeout-minutes: 5
+        run: |
           xcrun simctl install "$EF_SIM" build/Build/Products/Release-iphonesimulator/EvidenceFlow.app
           output=$(xcrun simctl launch "$EF_SIM" cn.serendipitylin.meeting.ios)
           echo "$output"
@@ -36,11 +47,6 @@ jobs:
           sleep 8
           kill -0 "$pid"
           xcrun simctl io "$EF_SIM" screenshot "$RUNNER_TEMP/ios-launch.png"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ios-unsigned
-          path: ios/build/archive/*.ipa
-          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: ios-simulator-screen
