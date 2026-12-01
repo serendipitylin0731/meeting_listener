@@ -1,5 +1,6 @@
 const $ = (s) => document.querySelector(s),
   app = $("#app");
+const mobileClient = document.documentElement.dataset.client === "android";
 const state = {
   user: null,
   page: "home",
@@ -33,7 +34,7 @@ const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
 function applyTheme() {
   const resolved =
     appearance.theme === "system"
-      ? systemTheme.matches
+      ? (mobileClient ? window.androidSystemDark ?? systemTheme.matches : systemTheme.matches)
         ? "dark"
         : "light"
       : appearance.theme;
@@ -188,7 +189,7 @@ function field(label, name, placeholder = "", type = "text", value = "") {
   return `<div class="field"><label for="field-${name}">${label}</label><input id="field-${name}" name="${name}" type="${type}" placeholder="${placeholder}" value="${esc(value)}" required></div>`;
 }
 function showAuth() {
-  app.innerHTML = `<div class="auth-page"><div class="auth-art"><div class="brand"><span class="mark"><img src="/static/logo.svg" width="27" height="27" alt=""></span> EvidenceFlow</div><div class="auth-hero"><h1>会议录音助手</h1><p>录音、转写、纪要。</p></div><small>© EvidenceFlow</small></div><div class="auth-form"><div class="auth-appearance">${themeControl()}</div><div class="auth-box"><h2>${state.auth === "login" ? "登录" : "注册"}</h2><p>${state.auth === "login" ? "" : "填写邮箱和密码。"}</p><form id="authForm">${state.auth === "register" ? field("昵称", "name", "昵称") : ""}${field("邮箱", "email", "you@example.com", "email")}${field("密码", "password", "至少 8 位", "password")}<button class="btn full">${state.auth === "login" ? "登录" : "注册账号"}</button></form><p style="margin-top:20px;text-align:center">${state.auth === "login" ? "还没有账号？" : "已有账号？"} <button class="link" onclick="switchAuth()">${state.auth === "login" ? "创建账号" : "登录"}</button></p></div></div></div>`;
+  app.innerHTML = mobileClient ? mobileAuth() : `<div class="auth-page"><div class="auth-art"><div class="brand"><span class="mark"><img src="/static/logo.svg" width="27" height="27" alt=""></span> EvidenceFlow</div><div class="auth-hero"><h1>会议录音助手</h1><p>录音、转写、纪要。</p></div><small>© EvidenceFlow</small></div><div class="auth-form"><div class="auth-appearance">${themeControl()}</div><div class="auth-box"><h2>${state.auth === "login" ? "登录" : "注册"}</h2><p>${state.auth === "login" ? "" : "填写邮箱和密码。"}</p><form id="authForm">${state.auth === "register" ? field("昵称", "name", "昵称") : ""}${field("邮箱", "email", "you@example.com", "email")}${field("密码", "password", "至少 8 位", "password")}<button class="btn full">${state.auth === "login" ? "登录" : "注册账号"}</button></form><p style="margin-top:20px;text-align:center">${state.auth === "login" ? "还没有账号？" : "已有账号？"} <button class="link" onclick="switchAuth()">${state.auth === "login" ? "创建账号" : "登录"}</button></p></div></div></div>`;
   $("#authForm").onsubmit = async (e) => {
     e.preventDefault();
     let d = Object.fromEntries(new FormData(e.target));
@@ -205,7 +206,7 @@ function switchAuth() {
   showAuth();
 }
 async function boot() {
-  if (location.hash.startsWith("#share=")) {try{return await openShared(decodeURIComponent(location.hash.slice(7)))}catch(e){app.innerHTML=`<main class="shared-view"><h1>分享不可用</h1><p>${esc(e.message)}</p><button class="btn" onclick="location.assign('/')">返回</button></main>`;return;}}
+  if (location.hash.startsWith("#share=")) {try{return await openShared(decodeURIComponent(location.hash.slice(7)))}catch(e){app.innerHTML=`<main class="shared-view"><h1>分享不可用</h1><p>${esc(e.message)}</p><button class="btn" onclick="location.assign(location.pathname)">返回</button></main>`;return;}}
   try {
     const user = await api("/api/me");
     if (state.user?.id !== user.id) {
@@ -215,6 +216,7 @@ async function boot() {
       state.page = user.show_plans ? "billing" : "home";
     }
     state.user = user;
+    if (mobileClient) mobileRestoreOrder();
     const params = new URLSearchParams(location.search),
       order = params.get("order");
     if (
@@ -244,6 +246,7 @@ async function boot() {
 }
 function icon(name, size = 22) {
   const paths = {
+    settings: '<path d="m10 3-.6 2.2-2 .9L5.3 5.5l-2 3.4L5 10.4v2.8l-1.7 1.6 2 3.4 2.1-.6 2 .9.6 2.2h4l.6-2.2 2-.9 2.1.6 2-3.4-1.7-1.6v-2.8l1.7-1.5-2-3.4-2.1.6-2-.9L14 3z"/><circle cx="12" cy="12" r="3"/>',
     home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
     history: '<path d="M3 11a9 9 0 1 1 3 7M3 4v7h7"/><path d="M12 7v5l3 2"/>',
     friends: '<circle cx="9" cy="8" r="3.5"/><path d="M2 21v-2a7 7 0 0 1 14 0v2m-1-16a3.5 3.5 0 0 1 0 7m3 3a6 6 0 0 1 4 6"/>',
@@ -323,6 +326,7 @@ async function refreshSidebarQuota() {
   return pending.promise;
 }
 function shell() {
+  if (mobileClient) return mobileShell();
   const selected = state.page === "friendShare" ? "friends" : ["meeting", "recording"].includes(state.page) ? "meetings" : ["checkout", "purchaseHistory", "usageHistory"].includes(state.page) ? "billing" : state.page;
   app.innerHTML = `<div class="shell ${appearance.collapsed ? "sidebar-collapsed" : ""}"><aside class="sidebar"><div class="sidebar-heading"><button class="brand brand-button" onclick="go('home')"><span class="mark"><img src="/static/logo.svg" width="27" height="27" alt=""></span><span class="brand-text">EvidenceFlow</span></button><button id="sidebarToggle" class="collapse-toggle" aria-controls="primaryNav" aria-expanded="${!appearance.collapsed}" aria-label="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" title="${appearance.collapsed ? "展开侧栏" : "收起侧栏"}" onclick="toggleSidebar()"><span class="collapse-label">收起侧栏</span>${icon("panel", 18)}</button></div><nav class="nav" id="primaryNav" aria-label="主导航">${[
     ["home", "home", "开始会议"],
@@ -402,6 +406,8 @@ function meetingRow(m) {
 }
 async function home() {
   const ms = await api(scoped("/api/meetings"));
+  if (state.page !== "home") return;
+  if (mobileClient) return mobileHome(ms);
   $("#content").innerHTML =
     `<section class="home-heading"><h1>会议录音</h1><button class="btn light" onclick="enterShare()">打开分享</button></section><div class="start-grid"><section class="start-card upload-start" id="homeDrop"><div class="start-icon">${icon("upload", 28)}</div><h2>上传录音</h2><p>多条录音，存入同一会议。</p><input hidden multiple type="file" id="homeAudio" accept="audio/*,video/*" onchange="uploadFromHome(this.files)"><button class="btn" id="homeUploadButton" onclick="$('#homeAudio').click()">选择文件</button><small>每条不超过 100 MB、2 小时</small></section><section class="start-card live-start"><div class="start-icon">${icon("mic", 28)}</div><h2>实时录入</h2><p>边录音边转写。</p><button class="btn" onclick="newLiveMeeting()">开始录入</button><small>需麦克风权限，并取得参会者同意</small></section></div><section><div class="section-head"><h2>最近会议</h2><button class="btn light small" onclick="go('meetings')">全部记录</button></div><div class="card meeting-list">${ms.length ? ms.slice(0, 5).map(meetingRow).join("") : empty("暂无会议")}</div></section>`;
   const drop = $("#homeDrop");
@@ -500,11 +506,12 @@ async function newLiveMeeting() {
 }
 async function meetings() {
   state.historyMeetings = await api(scoped("/api/meetings"));
+  if (state.page !== "meetings") return;
   const tags = [
     ...new Set(state.historyMeetings.flatMap((m) => m.tags || [])),
   ].sort();
   $("#content").innerHTML =
-    head("", "会议记录", "", `<div class="controls">${button("打开分享","enterShare()")}${button("新建会议","newMeeting()","")}</div>`) +
+    (mobileClient ? mobileLibraryHeading() : head("", "会议记录", "", `<div class="controls">${button("打开分享","enterShare()")}${button("新建会议","newMeeting()","")}</div>`)) +
     `<div class="history-toolbar"><div class="search-field">${icon("search", 18)}<input id="historySearch" aria-label="搜索会议" placeholder="搜索会议" oninput="filterHistory()"></div><select id="historyTag" aria-label="筛选标签" onchange="state.historyTag=this.value;filterHistory()"><option value="">全部标签</option>${tags.map((t) => `<option value="${esc(t)}" ${state.historyTag === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div><div class="card meeting-list" id="historyList"></div>`;
   if (!tags.includes(state.historyTag)) state.historyTag = "";
   filterHistory();
@@ -570,7 +577,7 @@ function recordingCard(r) {
     <div class="record-title-line"><button class="link recording-title" onclick="openRecording('${r.id}')">${esc(r.title || r.id.slice(0,8))}</button>${tagChips(r.tags)}</div>
     <div class="row-sub">${r.source_type === "live" ? "实时录入" : "上传文件"} · ${esc(r.status)}${r.duration ? " · " + time(r.duration*1000) : ""}</div>
     ${r.error ? `<p class="notice">${esc(r.error)}</p>` : ""}
-    <div class="controls recording-buttons">${actions.join("")}</div></article>`;
+    ${mobileClient ? mobileMenu("录音操作",actions.join("")) : `<div class="controls recording-buttons">${actions.join("")}</div>`}</article>`;
 }
 
 function exportLinks(base, query="") {
@@ -608,7 +615,7 @@ async function meeting() {
     if (!m.segments.length && !m.summary) body+=button("查看录音列表","switchTab('recordings')","light small");
   }
   const notice=m.error || (m.summary && m.summary_stale && state.tab==="summary" ? "逐字稿已更新，可重新生成会议纪要。" : "");
-  $("#content").innerHTML = head("",esc(m.title),`${fmt(m.created)} · ${records.length} 条录音`,`<div class="controls">${actions}</div>`)+
+  $("#content").innerHTML = head("",esc(m.title),`${fmt(m.created)} · ${records.length} 条录音`,mobileClient ? mobileMenu("会议操作",actions) : `<div class="controls">${actions}</div>`)+
     (notice?`<p class="notice">${esc(notice)}</p>`:"")+tabs([["summary","会议纪要"],["recordings",`录音列表 (${records.length})`]],state.tab,"switchTab")+
     `<section class="card meeting-body">${body}</section>${chatDrawer()}`;
   if(state.chatOpen) await meetingChat(m);
@@ -952,6 +959,7 @@ async function startRecording() {
       meeting: mid,
       recording: record.id,
     };
+    if (mobileClient) mobileKeepScreen();
     socket.onopen = () => {
       if ($("#recordStatus")) $("#recordStatus").textContent = "正在录入…";
       processor.onaudioprocess = (e) => {
@@ -991,6 +999,7 @@ async function startRecording() {
       live.media.getTracks().forEach((t) => t.stop());
       await live.context.close();
       state.live = null;
+      if (mobileClient) mobileReleaseScreen();
       if (state.meeting === live.meeting) await refreshMeetingView();
     };
     await meeting();
@@ -1141,8 +1150,10 @@ async function loadProviderBalances(panel) {
   }
 }
 function renderBilling() {
+  if (state.page !== "billing") return;
+  const target = mobileClient ? mobileSettings() : $("#content");
   if (state.billingData.unlimited) {
-    $("#content").innerHTML = head("","当前剩余额度","",button("使用记录","go('usageHistory')")) +
+    target.innerHTML = head("","当前剩余额度","",button("使用记录","go('usageHistory')")) +
       `<section class="card"><h2>开发者</h2><div class="absolute-balances"><div><strong>∞</strong><span>转写分钟</span></div><div><strong>∞</strong><span>AI 积分</span></div></div></section>
       <section id="providerBalances" aria-labelledby="providerTitle"><header class="section-head">
         <h2 id="providerTitle">模型服务余额</h2><div class="controls"><span class="row-sub" role="status"></span><button class="btn light small">刷新</button></div>
@@ -1157,7 +1168,7 @@ function renderBilling() {
   const schedule = b.periods.length ? `<section><div class="section-head"><h2>订阅安排</h2></div><div class="card">${b.periods.slice(0,24).map(p=>
     `<div class="row"><div class="row-main"><div class="row-title">${esc(p.name)}</div><div class="row-sub">${fmt(p.starts)} 至 ${fmt(p.ends)}</div></div><span class="badge">${p.active ? "生效中" : "待生效"}</span></div>`
   ).join("")}</div></section>` : "";
-  $("#content").innerHTML = head("","当前剩余额度","",history) +
+  target.innerHTML = head("","当前剩余额度","",history) +
     `<div class="balance-grid account-balances">${balancePanel(b,"subscription")}${balancePanel(b,"package")}</div>` +
     refillPanel(b.refill_cards) + '<div id="planCatalog"></div>' + schedule;
   renderCatalog();
@@ -1257,6 +1268,7 @@ async function checkout() {
     `<div class="detail-grid checkout-grid"><div class="card"><span class="pill">${sub ? "月度订阅" : "按量额度包"}</span><h2>${esc(q.name)}</h2>${higher ? `<div class="field"><label>升级方式</label><select aria-label="升级方式" onchange="changeCheckoutMode(this.value)"><option value="upgrade" ${upgrade ? "selected" : ""}>本期补差价 · 保留到期日</option><option value="restart" ${restart ? "selected" : ""}>全款重开周期 · 保留余量</option></select></div>` : ""}<div class="row"><strong>${upgrade ? "新增转写" : "录音转写"}</strong><span class="row-main"></span><span>${formatMinutes(upgrade ? d.add_minutes : q.minutes)} 分钟${sub && !upgrade ? " / 月" : ""}</span></div><div class="row"><strong>${upgrade ? "新增 AI" : "AI 额度"}</strong><span class="row-main"></span><span>${upgrade ? points(d.add_tokens) : formatCredits(q.points)} 积分${sub && !upgrade ? " / 月" : ""}</span></div>${restart ? `<div class="row"><strong>预计结转</strong><span class="row-main"></span><span>${formatMinutes(d.carry_minutes)} 分钟 · ${points(d.carry_tokens)} 积分</span></div>` : ""}<p class="notice checkout-notice">${notice}</p>${upgrade ? '<p class="module-note">差价按剩余时间计算，预付折扣按实付均摊。最低差价 ¥1；分钟向下取至 0.5 分钟。报价有效期 15 分钟。</p>' : ""}</div><aside class="card payment-card"><h3>${upgrade ? "本期补差" : "实付金额"}</h3><div class="price">¥${money(q.amount)}</div><p class="subtitle">支付宝支付</p><button class="btn full" ${b.payment_enabled && b.can_purchase ? "" : "disabled"} onclick="buy(state.plan)">${b.payment_sandbox ? "沙箱支付" : "前往支付宝"}</button></aside></div>`;
 }
 async function buy(plan) {
+  const cashier = mobileClient ? mobileCashierWindow() : null;
   try {
     const o = await api("/api/orders", {
       method: "POST",
@@ -1265,8 +1277,10 @@ async function buy(plan) {
         quote_id: state.checkoutQuote,
       },
     });
-    location.assign(o.url);
+    if (mobileClient) mobileCheckout(o, cashier);
+    else location.assign(o.url);
   } catch (e) {
+    cashier?.close();
     toast(e.message);
   }
 }
@@ -1280,10 +1294,13 @@ document.addEventListener("visibilitychange", () => {
 boot();
 
 async function retryPay(id) {
+  const cashier = mobileClient ? mobileCashierWindow() : null;
   try {
     const o = await api(`/api/orders/${id}/pay`, { method: "POST" });
-    location.assign(o.url);
+    if (mobileClient) mobileCheckout(o, cashier);
+    else location.assign(o.url);
   } catch (e) {
+    cashier?.close();
     toast(e.message);
   }
 }
@@ -1433,7 +1450,7 @@ async function shareMeeting() {
   try {
     const shares=await api(`/api/meetings/${state.meeting}/shares`);
     modal('分享会议',`<p class="module-note">持码者可查看录音、逐字稿和纪要。最长 14 天，可提前撤销。</p><div class="field"><label>有效期</label><select name="hours">${[[24,'1 天'],[72,'3 天'],[168,'7 天'],[336,'14 天']].map(([v,t])=>`<option value="${v}" ${v===168?'selected':''}>${t}</option>`).join('')}</select></div><div id="shareResult"></div><div class="share-list">${shares.filter(x=>!x.revoked&&Date.parse(x.expires)>Date.now()).map(x=>`<div class="row"><span class="row-main">到期：${new Date(x.expires).toLocaleString('zh-CN')}</span><button class="btn danger small" type="button" onclick="revokeShare('${x.id}',this)">撤销</button></div>`).join('')}</div>`,async f=>{
-      const x=await api(`/api/meetings/${state.meeting}/shares`,{method:'POST',body:{hours:Number(f.get('hours'))}}),link=location.origin+'/#share='+x.code;
+      const x=await api(`/api/meetings/${state.meeting}/shares`,{method:'POST',body:{hours:Number(f.get('hours'))}}),link=location.origin+location.pathname+'#share='+x.code;
       setTimeout(()=>modal('分享码',`<p class="share-code">${esc(x.code)}</p><p>有效期至 ${new Date(x.expires).toLocaleString('zh-CN')}</p><div class="field"><label>分享链接</label><input id="shareLink" readonly value="${esc(link)}"></div><button type="button" class="btn light" onclick="navigator.clipboard.writeText($('#shareLink').value).then(()=>toast('已复制'))">复制链接</button>`,async()=>{},'完成'),0);
     },'生成分享码');
   }catch(e){toast(e.message)}
@@ -1479,6 +1496,7 @@ function paintShared(m) {
     const body = head("",esc(title),direct ? "好友分享 · 只读" : `有效期至 ${new Date(state.shared.expires).toLocaleString("zh-CN")}`,`<div class="controls">${back}</div>`) +
       (r?.has_audio ? audioPlayer(`${sharedBase()}/recordings/${r.id}/audio`) : "") + `<div id="sharedDocument" data-rid="${r?.id||''}"></div>`;
     if (direct) $("#content").innerHTML = body;
+    else if (mobileClient) app.innerHTML = `<main class="phone-content"><button class="link phone-back" onclick="location.assign(location.pathname)">‹ 返回</button>${body}</main>`;
     else app.innerHTML = `<main class="shared-page"><header class="shared-header"><a class="brand" href="/">EvidenceFlow</a>${themeControl()}<span class="pill">只读分享</span></header>${body}</main>`;
   }
   $("#sharedDocument").innerHTML=tabs(options,tab,"sharedTabs")+`<section class="card">${body}</section>`;

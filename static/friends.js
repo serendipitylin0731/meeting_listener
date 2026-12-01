@@ -73,7 +73,7 @@ async function friendsPage() {
       chat.innerHTML = empty("添加好友后即可发送消息。");
       return;
     }
-    chat.innerHTML = `<header class="conversation-head"><strong>${esc(person.name)}</strong><button class="link" data-remove>解除好友</button></header>
+    chat.innerHTML = `<header class="conversation-head">${mobileClient ? '<button class="link" aria-label="返回好友列表" onclick="mobileContacts()">‹ 好友</button>' : ""}<strong>${esc(person.name)}</strong><button class="link" data-remove>解除好友</button></header>
       <button class="link earlier" hidden>更早的消息</button><div class="message-log" aria-label="聊天记录"></div>
       <form class="message-compose"><label for="friendText">文字消息</label><textarea id="friendText" rows="3" placeholder="输入消息"></textarea>
       <div class="compose-actions"><button type="button" class="btn light small" data-share>分享录音或会议</button><span class="text-count"></span><button class="btn small" type="submit">发送</button></div></form>`;
@@ -150,10 +150,14 @@ async function friendsPage() {
     const previous = /^\d{8}$/.test(state.friendUid) ? "?previous_uid=" + state.friendUid : "";
     const data = await api("/api/friends" + previous);
     if (!root.isConnected) return;
-    const person = data.friends.find(p=>p.uid === state.friendUid || p.id === state.friendUid || p.uid === data.selected_uid) || data.friends[0];
+    const person = data.friends.find(p=>p.uid === state.friendUid || p.id === state.friendUid || p.uid === data.selected_uid) || (mobileClient ? null : data.friends[0]);
     const selected = person?.uid || null;
     if (selected && selected === data.selected_uid && selected !== state.friendUid) history.replaceState(null, "", "?friend=" + selected);
     state.friendUid = selected;
+    if (mobileClient) {
+      root.classList.toggle("in-conversation", Boolean(selected));
+      content.querySelector(".pagehead").hidden = Boolean(selected);
+    }
     const snapshot = JSON.stringify([data,selected]);
     if (contactSnapshot !== snapshot) {
       list.innerHTML = [["incoming","收到的申请"],["outgoing","已发出的申请"],["friends","好友列表"]].map(([group,title]) =>

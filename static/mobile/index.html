@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN" data-client="android">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#f5f7fb" />
+    <link rel="icon" type="image/svg+xml" href="../logo.svg" />
+    <title>EvidenceFlow · 会议录音</title>
+    <script>
+      (() => {
+        try {
+          const t = localStorage.getItem("ef_theme");
+          const dark =
+            t === "dark" ||
+            (t !== "light" &&
+              matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.dataset.theme = dark ? "dark" : "light";
+          document.documentElement.style.colorScheme = dark ? "dark" : "light";
+        } catch {
+          document.documentElement.dataset.theme = matchMedia(
+            "(prefers-color-scheme: dark)",
+          ).matches
+            ? "dark"
+            : "light";
+        }
+      })();
+    </script>
+    <link rel="stylesheet" href="../style.css?v=mobile1" />
+    <link rel="stylesheet" href="mobile.css?v=mobile1" />
+  </head>
+  <body>
+    <div id="app"><div class="loading">正在打开 EvidenceFlow …</div></div>
+    <div id="toast" role="status"></div>
+    <script src="../profile.js?v=20261201i" defer></script>
+    <script src="../friends.js?v=20261201l" defer></script>
+    <script src="mobile.js?v=mobile1" defer></script>
+    <script src="../app.js?v=mobile1" defer></script>
+  </body>
+</html>

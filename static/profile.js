@@ -57,6 +57,7 @@ function accountMenu() {
       Object.assign(person, result);
       const account = $(".account-button");
       if (account) account.innerHTML = profileAvatar(person) + `<span class="account-name">${esc(person.name)}</span>`;
+      if (mobileClient && $("#mobileProfile")) $("#mobileProfile").innerHTML = mobileIdentity();
       toast("账号资料已保存");
     }, "保存");
   const file = $("#profileFile"), preview = $(".profile-photo .avatar"), clear = $("#clearAvatar");
