@@ -14,6 +14,8 @@ const state = {
   chatOpen: false,
   chatDrafts: {},
 };
+let downloadsOpen = !mobileClient && location.pathname === "/downloads";
+let workspaceScrollY = 0;
 let quotaPending = null,
   quotaTimer = null;
 const appearance = { theme: "system", collapsed: false };
@@ -191,10 +193,108 @@ function field(label, name, placeholder = "", type = "text", value = "") {
 }
 function downloadLink(showPlatforms = false) {
   const platforms = showPlatforms ? "<small>Windows · macOS · Linux · Android</small>" : "";
-  return `<a class="download-entry" href="/downloads" title="下载客户端" aria-label="下载客户端" onclick="this.target = state.live || state.startingLive ? '_blank' : '_self'" rel="noopener">${icon("download", 20)}<span>下载客户端${platforms}</span></a>`;
+  return `<a class="download-entry" href="/downloads" title="下载客户端" aria-label="下载客户端" onclick="openDownloads(event)">${icon("download", 20)}<span>下载客户端${platforms}</span></a>`;
 }
+function installerList(title, packages) {
+  return `<section class="installer-section"><div class="section-head"><h2>${title}</h2></div><div class="card installer-list">${packages.map(([platform, name, detail]) =>
+    `<div class="row"><div class="row-main"><div class="row-title">${name}</div><div class="row-sub">${detail}</div></div><a class="btn light small" href="/download/${platform}" download aria-label="下载 ${name} 安装包">${icon("download", 16)}下载</a></div>`
+  ).join("")}</div></section>`;
+}
+function updateDownloadsView() {
+  if (mobileClient) return;
+  const original = $("#content") || $(".auth-box");
+  if (!original) return;
+  original.hidden = downloadsOpen;
+  const panel = $("#downloadsPanel");
+  if (downloadsOpen && !panel) {
+    const back = state.live || state.startingLive ? "返回会议" : state.user ? "返回" : "返回登录";
+    const action = `<button type="button" class="btn light" onclick="closeDownloads()">${back}</button>`;
+    original.insertAdjacentHTML("afterend", `<section id="downloadsPanel" class="${state.user ? "content" : "auth-downloads"}" aria-label="下载客户端">
+      ${head("", "下载客户端", "", action)}
+      ${installerList("桌面端", [["windows", "Windows", "x64 · EXE"], ["macos", "macOS", "Apple 芯片及 Intel · DMG"], ["linux", "Linux", "Debian / Ubuntu · amd64 · DEB"]])}
+      ${installerList("移动端", [["android", "Android", "Android 8.0 及以上 · APK"]])}
+    </section>`);
+    const heading = $("#downloadsPanel h1");
+    heading.tabIndex = -1;
+    heading.focus({preventScroll: true});
+  } else if (!downloadsOpen) {
+    panel?.remove();
+  }
+  const link = $(".sidebar-usage .download-entry");
+  if (link) {
+    if (downloadsOpen) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  const selected = $("#primaryNav [aria-current], #primaryNav [data-underlying-page]");
+  if (selected) {
+    selected.classList.toggle("active", !downloadsOpen);
+    selected.toggleAttribute("data-underlying-page", downloadsOpen);
+    if (downloadsOpen) selected.removeAttribute("aria-current");
+    else selected.setAttribute("aria-current", "page");
+  }
+  const crumb = $(".crumb b");
+  if (crumb) {
+    if (downloadsOpen) {
+      crumb.dataset.workspaceTitle ??= crumb.textContent;
+      crumb.textContent = "下载客户端";
+    } else if (crumb.hasAttribute("data-workspace-title")) {
+      crumb.textContent = crumb.dataset.workspaceTitle;
+      delete crumb.dataset.workspaceTitle;
+    }
+  }
+}
+function downloadContext() {
+  const {page, meeting, recordingId, tab, recordingTab, friendUid} = state;
+  return {page, meeting, recordingId, tab, recordingTab, friendUid, owner: state.user?.id || null};
+}
+function openDownloads(event) {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  event.preventDefault();
+  if (downloadsOpen) return;
+  history.replaceState({downloadContext: downloadContext()}, "");
+  history.pushState({fromWorkspace: true}, "", "/downloads");
+  workspaceScrollY = window.scrollY;
+  downloadsOpen = true;
+  updateDownloadsView();
+  window.scrollTo(0, 0);
+}
+function closeDownloads() {
+  if (history.state?.fromWorkspace) return history.back();
+  history.replaceState(null, "", "/");
+  downloadsOpen = false;
+  updateDownloadsView();
+  if ($("#content")?.hasAttribute("data-deferred")) render();
+  document.querySelector(".download-entry")?.focus({preventScroll: true});
+}
+window.addEventListener("popstate", (event) => {
+  if (mobileClient || (!downloadsOpen && location.pathname !== "/downloads")) return;
+  downloadsOpen = location.pathname === "/downloads";
+  updateDownloadsView();
+  if (downloadsOpen) {
+    workspaceScrollY = window.scrollY;
+    window.scrollTo(0, 0);
+    return;
+  }
+  window.scrollTo(0, workspaceScrollY);
+  document.querySelector(".download-entry")?.focus({preventScroll: true});
+  const previous = event.state?.downloadContext;
+  if (!state.user || state.live || state.startingLive) return;
+  if (previous?.owner === state.user.id) {
+    const current = downloadContext();
+    if ($("#content")?.hasAttribute("data-deferred") || Object.keys(current).some(key => current[key] !== previous[key])) {
+      const {owner, ...context} = previous;
+      Object.assign(state, context);
+      if (state.page === "friendShare") boot();
+      else render();
+    }
+  } else {
+    state.page = state.user.show_plans ? "billing" : "home";
+    boot();
+  }
+});
 function showAuth() {
   app.innerHTML = mobileClient ? mobileAuth() : `<div class="auth-page"><div class="auth-art"><div class="brand"><span class="mark"><img src="/static/logo.svg" width="27" height="27" alt=""></span> EvidenceFlow</div><div class="auth-hero"><h1>会议录音助手</h1><p>录音、转写、纪要。</p></div><small>© EvidenceFlow</small></div><div class="auth-form"><div class="auth-appearance">${themeControl()}</div><div class="auth-box"><h2>${state.auth === "login" ? "登录" : "注册"}</h2><p>${state.auth === "login" ? "" : "填写邮箱和密码。"}</p><form id="authForm">${state.auth === "register" ? field("昵称", "name", "昵称") : ""}${field("邮箱", "email", "you@example.com", "email")}${field("密码", "password", "至少 8 位", "password")}<button class="btn full">${state.auth === "login" ? "登录" : "注册账号"}</button></form><p style="margin-top:20px;text-align:center">${state.auth === "login" ? "还没有账号？" : "已有账号？"} <button class="link" onclick="switchAuth()">${state.auth === "login" ? "创建账号" : "登录"}</button></p>${downloadLink(true)}</div></div></div>`;
+  updateDownloadsView();
   $("#authForm").onsubmit = async (e) => {
     e.preventDefault();
     let d = Object.fromEntries(new FormData(e.target));
@@ -242,6 +342,11 @@ async function boot() {
     }
     const mid=params.get("meeting"),rid=params.get("recording");
     if(/^[a-f0-9]{32}$/.test(mid||"")) {state.meeting=mid;state.page="meeting";state.tab="summary";if(/^[a-f0-9]{32}$/.test(rid||"")){state.recordingId=rid;state.page="recording";}}
+    if (downloadsOpen) {
+      shell();
+      $("#content").setAttribute("data-deferred", "");
+      return;
+    }
     await render();
   } catch (e) {
     state.user = null;
@@ -347,7 +452,8 @@ function shell() {
     )
     .join(
       "",
-    )}${downloadLink()}</nav><div class="sidebar-usage">${sidebarQuota()}</div></aside><main class="main"><header class="topbar"><div class="crumb"><b>${{ home: "开始会议", friends: "好友", friendShare: "好友分享", meetings: "会议记录", meeting: "会议详情", recording: "录音详情", admin: "用户管理", billing: "套餐与额度", checkout: "确认购买", purchaseHistory: "购买记录", usageHistory: "使用记录" }[state.page] || ""}</b></div><div class="header-actions">${themeControl()}<button class="user account-button" aria-label="我的账号" onclick="accountMenu()">${profileAvatar(state.user)}<span class="account-name">${esc(state.user.name)}</span></button></div></header><div class="content" id="content"></div></main></div>`;
+    )}</nav><div class="sidebar-usage">${downloadLink()}${sidebarQuota()}</div></aside><main class="main"><header class="topbar"><div class="crumb"><b>${{ home: "开始会议", friends: "好友", friendShare: "好友分享", meetings: "会议记录", meeting: "会议详情", recording: "录音详情", admin: "用户管理", billing: "套餐与额度", checkout: "确认购买", purchaseHistory: "购买记录", usageHistory: "使用记录" }[state.page] || ""}</b></div><div class="header-actions">${themeControl()}<button class="user account-button" aria-label="我的账号" onclick="accountMenu()">${profileAvatar(state.user)}<span class="account-name">${esc(state.user.name)}</span></button></div></header><div class="content" id="content"></div></main></div>`;
+  updateDownloadsView();
   refreshSidebarQuota();
 }
 
@@ -381,7 +487,12 @@ async function go(p) {
   state.shared = null;
   state.page = p;
   state.meeting = null;
-  history.replaceState(null,"",location.pathname);
+  if (downloadsOpen) {
+    downloadsOpen = false;
+    history.pushState({downloadContext: downloadContext()}, "", "/");
+  } else {
+    history.replaceState(null, "", location.pathname);
+  }
   await render();
 }
 async function logoutAll() {
@@ -1057,6 +1168,10 @@ async function billing() {
   const owner = state.user;
   const data = await api("/api/billing");
   if (state.page !== "billing" || state.user !== owner) return;
+  if (downloadsOpen) {
+    $("#content").setAttribute("data-deferred", "");
+    return;
+  }
   state.billingData = data;
   renderBilling();
   if (owner.show_plans) {

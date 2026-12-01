@@ -711,11 +711,8 @@ def download_installer(platform: str):
     return FileResponse(path, filename=filename, media_type=media_type,
                         headers={'Cache-Control': 'no-cache'})
 
-@app.api_route('/downloads', methods=['GET', 'HEAD'])
-def downloads_page():
-    return FileResponse('static/downloads.html')
-
 app.mount('/static',StaticFiles(directory='static'),name='static')
+@app.api_route('/downloads', methods=['GET','HEAD'], name='downloads_page')
 @app.get('/')
 def index(): return FileResponse('static/index.html')
 
