@@ -90,6 +90,7 @@ def test_purchase_buttons_on_phone_and_download_links_on_web(phone_url):
         expect = playwright.expect
         page.goto(origin)
         expect(page.get_by_role("link", name="下载安卓版")).to_have_attribute("href", "/download/android")
+        expect(page.get_by_role("link", name="iPhone / iPad 网页版")).to_have_attribute("href", "/static/mobile/index.html")
         assert page.request.post(origin + '/api/register', data={
             'email': 'mobile-checkout@example.test', 'password': 'mobile-purchase-test', 'name': '手机测试'
         }).ok
