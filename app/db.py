@@ -1,6 +1,7 @@
 import os, sqlite3
 from pathlib import Path
 from contextlib import contextmanager
+from . import public_ids
 
 DATA = Path(os.getenv('DATA_DIR', './data')).resolve()
 DATA.mkdir(parents=True, exist_ok=True)
@@ -10,6 +11,7 @@ DB = DATA / 'evidenceflow.sqlite3'
 def db():
     con = sqlite3.connect(DB, timeout=30)
     con.row_factory = sqlite3.Row
+    con.create_function('next_public_uid', 3, lambda *args: public_ids.allocate(con, *args))
     con.execute('PRAGMA foreign_keys=ON')
     con.execute('PRAGMA busy_timeout=30000')
     try:
@@ -133,17 +135,6 @@ def init():
         CREATE TABLE IF NOT EXISTS share_sessions(id TEXT PRIMARY KEY,share_id TEXT NOT NULL REFERENCES meeting_shares(id) ON DELETE CASCADE,expires TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS admin_audit(id TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES users(id),target_id TEXT NOT NULL REFERENCES users(id),action TEXT NOT NULL,details TEXT NOT NULL,created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS admin_grants(request_key TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES users(id),target_id TEXT NOT NULL REFERENCES users(id),entitlement_id TEXT NOT NULL REFERENCES entitlements(id),minutes REAL NOT NULL,tokens INTEGER NOT NULL,reason TEXT NOT NULL,created TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS user_numbers(
-            number INTEGER PRIMARY KEY AUTOINCREMENT CHECK(number BETWEEN 10000000 AND 99999999),
-            user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE
-        );
-        INSERT INTO sqlite_sequence(name,seq) SELECT 'user_numbers',9999999
-            WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='user_numbers');
-        CREATE TRIGGER IF NOT EXISTS assign_user_number AFTER INSERT ON users BEGIN
-            INSERT INTO user_numbers(user_id) VALUES(NEW.id);
-        END;
-        INSERT INTO user_numbers(user_id) SELECT id FROM users
-            WHERE NOT EXISTS(SELECT 1 FROM user_numbers n WHERE n.user_id=users.id) ORDER BY created,id;
         CREATE TABLE IF NOT EXISTS admin_benefits(
             request_key TEXT PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES users(id),
             user_id TEXT NOT NULL REFERENCES users(id), payload TEXT NOT NULL, result TEXT NOT NULL
@@ -173,6 +164,7 @@ def init():
         CREATE TABLE IF NOT EXISTS schema_changes(version TEXT PRIMARY KEY,created TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS shares_meeting ON meeting_shares(meeting_id);
         """)
+        public_ids.migrate(c)
         from .retirements import retire_enterprise
         retire_enterprise(c)
         from .subscriptions import migrate_periods

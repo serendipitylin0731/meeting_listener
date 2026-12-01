@@ -24,7 +24,7 @@ def public_uid(c, userid):
 def resolve_uid(c, value):
     # Existing bookmarked conversations and older clients may still use the internal ID.
     if len(value) == 8 and value.isascii() and value.isdigit():
-        row = c.execute('SELECT user_id FROM user_numbers WHERE number=?', (int(value),)).fetchone()
+        row = c.execute('SELECT user_id FROM user_numbers WHERE number=?', (value,)).fetchone()
         if not row:
             raise HTTPException(404, '未找到该 UID')
         return row[0]

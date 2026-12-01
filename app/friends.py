@@ -49,7 +49,7 @@ def conversation(c, me, peer):
 
 
 @router.get('/api/friends')
-def contacts(u=Depends(user)):
+def contacts(previous_uid: str | None = Query(None, pattern=r'^[0-9]{8}$'), u=Depends(user)):
     me = u['id']
     groups = {'friends': [], 'incoming': [], 'outgoing': []}
     with db() as c:
@@ -61,6 +61,9 @@ def contacts(u=Depends(user)):
         for row in result:
             group = 'friends' if row['accepted'] else 'outgoing' if row['requester'] == me else 'incoming'
             groups[group].append({key: row[key] for key in ('id','uid','name','avatar_version')})
+        if previous_uid:
+            old = c.execute('SELECT user_id FROM retired_user_numbers WHERE number=?', (previous_uid,)).fetchone()
+            groups['selected_uid'] = next((f['uid'] for f in groups['friends'] if old and f['id'] == old[0]), None)
     return groups
 
 

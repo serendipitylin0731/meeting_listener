@@ -147,10 +147,12 @@ async function friendsPage() {
     return nextLoad;
   }
   async function refresh() {
-    const data = await api("/api/friends");
+    const previous = /^\d{8}$/.test(state.friendUid) ? "?previous_uid=" + state.friendUid : "";
+    const data = await api("/api/friends" + previous);
     if (!root.isConnected) return;
-    const person = data.friends.find(p=>p.uid === state.friendUid || p.id === state.friendUid) || data.friends[0];
+    const person = data.friends.find(p=>p.uid === state.friendUid || p.id === state.friendUid || p.uid === data.selected_uid) || data.friends[0];
     const selected = person?.uid || null;
+    if (selected && selected === data.selected_uid && selected !== state.friendUid) history.replaceState(null, "", "?friend=" + selected);
     state.friendUid = selected;
     const snapshot = JSON.stringify([data,selected]);
     if (contactSnapshot !== snapshot) {
