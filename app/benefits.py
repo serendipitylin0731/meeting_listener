@@ -62,6 +62,8 @@ def grant_benefit(userid: str, d: Annotated[SubscriptionGrant | CardGrant, Field
     payload = json.dumps(details, ensure_ascii=False, sort_keys=True)
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
+        if c.execute('SELECT 1 FROM admin_grants WHERE request_key=?',(key,)).fetchone():
+            raise HTTPException(409,'发放编号已被其他操作使用')
         prior = c.execute('SELECT * FROM admin_benefits WHERE request_key=?', (key,)).fetchone()
         if prior:
             if (prior['actor_id'],prior['user_id'],prior['payload']) != (admin['id'],userid,payload):

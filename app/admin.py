@@ -5,7 +5,7 @@ from fastapi import APIRouter,Depends,HTTPException
 from pydantic import BaseModel,Field
 from .db import db
 from .core import developer,uid,now,expiry,hashed,balance,is_unlimited
-from .catalog import PERPETUAL_EXPIRY,TOKENS_PER_POINT
+from .catalog import PERPETUAL_EXPIRY,TOKENS_PER_POINT,PLANS
 router=APIRouter()
 class Grant(BaseModel):
     request_key:str=Field(min_length=16,max_length=80)
@@ -33,7 +33,8 @@ def users(q:str='',limit:int=50,offset:int=0,u=Depends(developer)):
         count=c.execute('SELECT COUNT(*) FROM users JOIN user_numbers ON user_id=users.id WHERE '+where,params).fetchone()[0];result=[]
         for row in c.execute('SELECT id,CAST(number AS TEXT) uid,email,name,created,developer,disabled FROM users JOIN user_numbers ON user_id=users.id WHERE '+where+' ORDER BY created DESC,id LIMIT ? OFFSET ?',(*params,limit,offset)).fetchall():
             r=dict(row);r['balance']=balance(c,r['id']);r['points']=r['balance']['tokens']/TOKENS_PER_POINT;r['meetings']=c.execute('SELECT COUNT(*) FROM meetings m JOIN workspaces w ON w.id=m.workspace_id WHERE w.user_id=?',(r['id'],)).fetchone()[0];result.append(r)
-        return {'users':result,'total':count}
+        plans=[{'id':key,'name':p['name'],'months':p['months']} for key,p in PLANS.items() if p['kind']=='subscription']
+        return {'users':result,'total':count,'subscription_plans':plans}
 
 @router.post('/api/admin/users/{userid}/credits')
 def grant(userid:str,d:Grant,u=Depends(developer)):
@@ -41,6 +42,8 @@ def grant(userid:str,d:Grant,u=Depends(developer)):
     if not tokens and not minutes:raise HTTPException(400,'请输入要发放的额度')
     with db() as c:
         c.execute('BEGIN IMMEDIATE');target(c,userid)
+        if c.execute('SELECT 1 FROM admin_benefits WHERE request_key=?',(d.request_key,)).fetchone():
+            raise HTTPException(409,'操作编号已被其他请求使用')
         old=c.execute('SELECT * FROM admin_grants WHERE request_key=?',(d.request_key,)).fetchone()
         if old:
             if (old['actor_id'],old['target_id'],old['minutes'],old['tokens'],old['reason'])!=(u['id'],userid,minutes,tokens,d.reason):raise HTTPException(409,'操作编号已被其他请求使用')

@@ -3300,3 +3300,14 @@ html[data-theme="dark"] { --night-glow: #4275b83b; --night-dot: #83b0ed38; }
 }
 
 .contact-name small { display: block; color: var(--muted); font-size: 11px; }
+
+.sidebar-bucket { display: grid; gap: 6px; min-width: 0; }
+.sidebar-bucket .quota-title { display: block; font-weight: 650; }
+.sidebar-bucket + .sidebar-bucket { border-top: 1px solid var(--line); padding-top: 10px; }
+.account-balances { margin-bottom: 14px; }
+.account-balances .absolute-balances { flex-wrap: wrap; gap: 12px 30px; margin: 18px 0; }
+.refill-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 28px; }
+.refill-panel p { margin: 5px 0 0; }
+@media (max-width: 900px) {
+  .sidebar-bucket + .sidebar-bucket { border: 0; padding-top: 0; }
+}
