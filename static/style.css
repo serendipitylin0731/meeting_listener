@@ -3003,7 +3003,7 @@ summary:focus-visible {
 .admin-list .admin-user{padding:20px 0;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;gap:14px}
 .admin-user .row-main{min-width:220px;overflow-wrap:anywhere}
 .admin-user .controls{flex-wrap:wrap;gap:6px}
-html[data-theme="dark"] .qa-drawer{background:#192231}
+html[data-theme="dark"] .qa-drawer.is-open{background:#192231}
 @media(min-width:1440px){.qa-drawer.is-open{width:390px;flex-basis:390px}}
 @media(max-width:1100px){.qa-drawer.is-open{width:320px;flex-basis:320px}.meeting-stage{gap:14px}.meeting-main .recording-buttons{gap:6px}}
 @media(max-width:850px){.qa-drawer{position:fixed;right:14px;bottom:18px;top:auto;z-index:35;box-shadow:0 8px 30px #0002;width:54px;flex-basis:auto}.qa-drawer.is-open{width:min(370px,calc(100vw - 28px));max-height:calc(100dvh - 100px)}.qa-drawer.is-open .qa-body{max-height:calc(100dvh - 180px)}.meeting-stage{display:block}.meeting-main{padding-bottom:55px}}
@@ -3030,10 +3030,18 @@ html[data-theme="dark"] .qa-drawer{background:#192231}
 .qa-drawer{position:fixed;left:auto;top:auto;right:24px;bottom:24px;z-index:9;width:54px;height:54px;max-width:calc(100vw - 32px);border-radius:50%;background:#335890;box-shadow:0 6px 20px #162c5226}
 /* Mirrored circuit traces leave the center clear for the AI label. */
 .qa-drawer:not(.is-open) {
-  --orb-trace: #9ed5ff;
-  border: 1px solid #5882b5;
-  background: radial-gradient(ellipse at 32% 18%, #406da4, #224779 55%, #142d50);
-  box-shadow: inset 0 0 0 2px #203f68, inset 0 0 0 3px #8abaff52, 0 3px 12px #16375e36;
+  --orb-trace: #b7deff;
+  --orb-lit: #6999d3;
+  --orb-mid: #345f9a;
+  --orb-shadow: #102747;
+  border: 1px solid #4d75a5;
+  background:
+    radial-gradient(ellipse 22% 12% at 33% 17%, #d1eaffb8, transparent),
+    radial-gradient(ellipse 50% 26% at 74% 98%, #6099df70, transparent),
+    radial-gradient(circle at 30% 23%, var(--orb-lit) 0%, var(--orb-mid) 43%, var(--orb-shadow) 80%, #152f51 96%);
+  box-shadow:
+    inset 1px 2px 2px #def2ff94, inset -3px -4px 5px #071b3680,
+    0 2px 3px #0d264a3d, 2px 7px 13px -3px #17376166;
 }
 .qa-drawer:not(.is-open) .qa-toggle {
   position: relative;
@@ -3079,9 +3087,90 @@ html[data-theme="dark"] .qa-drawer{background:#192231}
 .qa-drawer.is-open .chat{min-height:min(120px,20dvh);max-height:40dvh}
 .qa-drawer .qa-toggle:focus-visible{outline:2px solid #86b9ff;outline-offset:-4px}
 html[data-theme=dark] .qa-drawer:not(.is-open) {
-  --orb-trace: #b2dfff;
-  border-color: #83acd9;
-  background: radial-gradient(ellipse at 32% 18%, #355e90, #17365c 60%, #102039);
-  box-shadow: inset 0 0 0 2px #1c3452, inset 0 0 0 3px #94c6ff55, 0 4px 14px #020b1c70;
+  --orb-lit: #6592c7;
+  --orb-mid: #305686;
+  --orb-shadow: #0a1c37;
+  --orb-trace: #bce4ff;
+  border-color: #6b8fb9;
+  background-color: #172e4e;
+  box-shadow: inset 1px 2px 2px #d7eeff8f, inset -3px -4px 6px #06152da6, 2px 7px 15px #030a1899;
 }
 @media(max-width:600px){.qa-drawer{right:16px;bottom:16px}.inline-speaker input{width:100%}.batch-tools{font-size:13px}}
+
+.qa-drawer:not(.is-open)::before {
+  content: "";
+  position: absolute;
+  inset: -25%;
+  pointer-events: none;
+  background: radial-gradient(ellipse 16% 35% at 50% 50%, #cbeaff50, #a5d7ff16 62%, transparent);
+  opacity: 0;
+}
+.qa-drawer:not(.is-open) .qa-toggle::after { opacity: .58; }
+
+/* Light travels behind the reading surfaces. The content keeps its own contrast. */
+.main, .shared-page, .auth-form, .auth-art {
+  isolation: isolate;
+  position: relative;
+  --ambient-glow: #78a9f133;
+  --ambient-dot: #5182c638;
+}
+html[data-theme="dark"] { --night-glow: #4275b83b; --night-dot: #83b0ed38; }
+:is(.main, .shared-page, .auth-form, .auth-art)::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: min(100%, 100vh);
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse, var(--night-glow,var(--ambient-glow)), transparent 69%) 4% 12% / 68% 70%,
+    radial-gradient(ellipse, var(--night-glow,var(--ambient-glow)), transparent 72%) 97% 84% / 56% 62%;
+  background-repeat: no-repeat;
+}
+:is(.main, .shared-page, .auth-form, .auth-art)::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: min(100%, 80vh);
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(circle at 1px 1px, var(--night-dot,var(--ambient-dot)) .8px, transparent 1.3px) 0 0 / 18px 18px;
+  mask-image: radial-gradient(ellipse 33% 52% at 50% 40%, #000 12%, transparent);
+  mask-size: 160% 120%;
+  mask-position: 80% 30%;
+}
+
+@keyframes ambient-drift {
+  from { background-position: 4% 12%, 97% 84%; }
+  to { background-position: 82% 34%, 12% 62%; }
+}
+@keyframes ambient-scan {
+  from { mask-position: 80% 30%; }
+  to { mask-position: 12% 85%; }
+}
+@keyframes orb-glint {
+  0%, 58%, 100% { opacity: 0; transform: translate(-45%, -32%) rotate(-30deg); }
+  66% { opacity: .85; }
+  79%, 99% { opacity: 0; transform: translate(45%, 24%) rotate(-30deg); }
+}
+@keyframes circuit-light {
+  0%, 60%, 85%, 100% { opacity: .55; }
+  72% { opacity: 1; }
+}
+@keyframes open-chat {
+  from { opacity: .4; transform: translateY(6px) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.main, .shared-page, .auth-form, .auth-art)::before { animation: ambient-drift 16s ease-in-out infinite alternate; }
+  :is(.main, .shared-page, .auth-form, .auth-art)::after { animation: ambient-scan 16s ease-in-out infinite alternate; }
+  .qa-drawer:not(.is-open)::before { animation: orb-glint 6s ease-in-out infinite; }
+  .qa-drawer:not(.is-open) .qa-toggle::before { animation: circuit-light 6s ease-in-out infinite; }
+  .qa-drawer:not(.is-open) .qa-toggle::after { animation: circuit-light 6s .55s ease-in-out infinite; }
+  .qa-drawer:not(.is-open) { transition: transform .18s ease-out; }
+  .qa-drawer.is-open { transform-origin: bottom right; animation: open-chat .18s ease-out; }
+}
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .qa-drawer:not(.is-open):hover { transform: translateY(-2px); }
+  .qa-drawer:not(.is-open):active { transform: translateY(0) scale(.97); }
+}
