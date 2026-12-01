@@ -322,17 +322,8 @@ function shell() {
     )
     .join(
       "",
-    )}</nav><div class="sidebar-usage">${sidebarQuota()}</div></aside><main class="main"><header class="topbar"><div class="crumb"><b>${{ home: "开始会议", meetings: "会议记录", meeting: "会议详情", recording: "录音详情", admin: "用户管理", billing: "套餐与额度", checkout: "确认购买", purchaseHistory: "购买记录", usageHistory: "使用记录" }[state.page] || ""}</b></div><div class="header-actions">${themeControl()}<button class="user account-button" onclick="accountMenu()"><span class="avatar">${esc(state.user.name[0] || "U")}</span><span>${esc(state.user.name)}</span></button></div></header><div class="content" id="content"></div></main></div>`;
+    )}</nav><div class="sidebar-usage">${sidebarQuota()}</div></aside><main class="main"><header class="topbar"><div class="crumb"><b>${{ home: "开始会议", meetings: "会议记录", meeting: "会议详情", recording: "录音详情", admin: "用户管理", billing: "套餐与额度", checkout: "确认购买", purchaseHistory: "购买记录", usageHistory: "使用记录" }[state.page] || ""}</b></div><div class="header-actions">${themeControl()}<button class="user account-button" aria-label="我的账号" onclick="accountMenu()">${profileAvatar(state.user)}<span class="account-name">${esc(state.user.name)}</span></button></div></header><div class="content" id="content"></div></main></div>`;
   refreshSidebarQuota();
-}
-
-function accountMenu() {
-  modal(
-    "你的账号",
-    `<p>${esc(state.user.name)}</p><p class="subtitle">${esc(state.user.email)}</p><div class="stack account-actions"><button type="button" class="btn light" onclick="document.querySelector('.modal-wrap').remove();logout()">退出登录</button><button type="button" class="btn danger" onclick="document.querySelector('.modal-wrap').remove();logoutAll()">退出所有设备</button></div>`,
-    async () => {},
-    "关闭",
-  );
 }
 
 async function render() {

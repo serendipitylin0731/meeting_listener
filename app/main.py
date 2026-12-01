@@ -15,6 +15,7 @@ from .media import media_binary
 from .summaries import summary_plan, generate_summary_text
 from .ai_usage import reserve_ai,settle_ai,metered
 from .catalog import token_quota,TOKENS_PER_POINT
+from .profile import router as profile_router, avatar_version
 from .admin import router as admin_router
 from .sharing import router as sharing_router
 from .recording_copy import router as copy_router
@@ -26,6 +27,7 @@ app=FastAPI(title='EvidenceFlow',docs_url=None,redoc_url=None)
 init()
 app.include_router(records_router)
 app.include_router(admin_router)
+app.include_router(profile_router)
 app.include_router(sharing_router)
 app.include_router(copy_router)
 app.include_router(export_router)
@@ -114,7 +116,7 @@ def me(u=Depends(user)):
         available = balance(c, u['id'])
         show_plans = (not u['developer'] and not any(available.values()) and
                       not c.execute('SELECT 1 FROM billing_welcomes WHERE user_id=?', (u['id'],)).fetchone())
-        return {**u, 'balance': available, 'show_plans': bool(show_plans)}
+        return {**u, 'uid': u['id'], 'avatar_version': avatar_version(c, u['id']), 'balance': available, 'show_plans': bool(show_plans)}
 
 @app.post('/api/me/billing-welcome')
 def saw_plans(u=Depends(user)):

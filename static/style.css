@@ -3227,3 +3227,19 @@ html[data-theme="dark"] { --night-glow: #4275b83b; --night-dot: #83b0ed38; }
   .qa-drawer:not(.is-open):hover { transform: translateY(-2px); }
   .qa-drawer:not(.is-open):active { transform: translateY(0) scale(.97); }
 }
+
+.profile-fields { display: grid; gap: 16px; min-width: 0; }
+.profile-fields .field, .profile-fields .account-actions { margin: 0; }
+.profile-photo, .uid-row { display: flex; align-items: center; gap: 10px; }
+.profile-photo { flex-wrap: wrap; }
+.profile-photo .avatar { width: 52px; height: 52px; font-size: 22px; }
+.avatar { overflow: hidden; flex-shrink: 0; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.uid-row input { flex: 1; min-width: 0; font-family: monospace; }
+.profile-fields .row-sub { overflow-wrap: anywhere; }
+.modal-actions { flex-wrap: wrap; margin-top: 18px; gap: 10px; }
+.topbar, .header-actions { gap: 12px; }
+.account-name { max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pagehead { flex-wrap: wrap; }
+.pagehead > div { min-width: 0; overflow-wrap: anywhere; }
+.controls.recording-buttons, .pagehead .controls { gap: 10px; }
