@@ -10,7 +10,9 @@ from app.db import DATA, init
 
 def test_profile_and_first_login(client):
     me = register(client, 'profile-social@example.test')
-    assert client.get('/api/me').json()['uid'] == me
+    internal = me
+    me = client.get('/api/me').json()['uid']
+    assert len(me) == 8 and me.isascii() and me.isdigit() and me != internal
     assert client.get('/api/me').json()['show_plans']
     assert len(client.get('/api/billing').json()['plans']) >= 12
     client.post('/api/me/billing-welcome')
@@ -36,6 +38,10 @@ def test_mutual_contacts_direct_messages_and_scoped_shares(client):
     with TestClient(app) as friend, TestClient(app) as stranger:
         b = register(friend,'social-b@example.test')
         register(stranger,'social-c@example.test')
+        legacy = f'/api/friends/{b}'
+        a = client.get('/api/me').json()['uid']
+        b = friend.get('/api/me').json()['uid']
+        assert a != b
         path = f'/api/friends/{b}'
         inbox = f'/api/friends/{a}'
         text = {'kind':'text','text':'字'*999+'🎧','request_key':str(uuid4())}
@@ -46,6 +52,7 @@ def test_mutual_contacts_direct_messages_and_scoped_shares(client):
         assert client.post(path+'/accept').status_code == 403
         assert client.post(path+'/messages',json=text).status_code == 403
         assert friend.post(inbox+'/accept').is_success
+        assert client.get(legacy+'/messages').is_success
         assert client.get('/api/friends').json()['friends'][0]['uid'] == b
         start = client.post(path+'/messages',json=text).json()['id']
         assert client.post(path+'/messages',json=text).json()['id'] == start

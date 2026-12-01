@@ -133,6 +133,17 @@ def init():
         CREATE TABLE IF NOT EXISTS share_sessions(id TEXT PRIMARY KEY,share_id TEXT NOT NULL REFERENCES meeting_shares(id) ON DELETE CASCADE,expires TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS admin_audit(id TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES users(id),target_id TEXT NOT NULL REFERENCES users(id),action TEXT NOT NULL,details TEXT NOT NULL,created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS admin_grants(request_key TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES users(id),target_id TEXT NOT NULL REFERENCES users(id),entitlement_id TEXT NOT NULL REFERENCES entitlements(id),minutes REAL NOT NULL,tokens INTEGER NOT NULL,reason TEXT NOT NULL,created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS user_numbers(
+            number INTEGER PRIMARY KEY AUTOINCREMENT CHECK(number BETWEEN 10000000 AND 99999999),
+            user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE
+        );
+        INSERT INTO sqlite_sequence(name,seq) SELECT 'user_numbers',9999999
+            WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name='user_numbers');
+        CREATE TRIGGER IF NOT EXISTS assign_user_number AFTER INSERT ON users BEGIN
+            INSERT INTO user_numbers(user_id) VALUES(NEW.id);
+        END;
+        INSERT INTO user_numbers(user_id) SELECT id FROM users
+            WHERE NOT EXISTS(SELECT 1 FROM user_numbers n WHERE n.user_id=users.id) ORDER BY created,id;
         CREATE TABLE IF NOT EXISTS user_avatars(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,version TEXT NOT NULL,png BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS friendships(
             id INTEGER PRIMARY KEY, low_uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

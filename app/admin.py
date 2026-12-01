@@ -28,10 +28,10 @@ def audit(c,actor,userid,action,details=None):c.execute('INSERT INTO admin_audit
 def users(q:str='',limit:int=50,offset:int=0,u=Depends(developer)):
     if not 1<=limit<=100 or offset<0:raise HTTPException(400,'分页参数无效')
     with db() as c:
-        c.execute('BEGIN IMMEDIATE');params=('%'+q.strip()+'%',)*2
-        where="email NOT LIKE '%@wallet.evidenceflow.invalid' AND (email LIKE ? OR name LIKE ?)"
-        count=c.execute('SELECT COUNT(*) FROM users WHERE '+where,params).fetchone()[0];result=[]
-        for row in c.execute('SELECT id,email,name,created,developer,disabled FROM users WHERE '+where+' ORDER BY created DESC,id LIMIT ? OFFSET ?',(*params,limit,offset)).fetchall():
+        c.execute('BEGIN IMMEDIATE');params=('%'+q.strip()+'%',)*2 + (q.strip(),)
+        where="email NOT LIKE '%@wallet.evidenceflow.invalid' AND (email LIKE ? OR name LIKE ? OR number=?)"
+        count=c.execute('SELECT COUNT(*) FROM users JOIN user_numbers ON user_id=users.id WHERE '+where,params).fetchone()[0];result=[]
+        for row in c.execute('SELECT id,CAST(number AS TEXT) uid,email,name,created,developer,disabled FROM users JOIN user_numbers ON user_id=users.id WHERE '+where+' ORDER BY created DESC,id LIMIT ? OFFSET ?',(*params,limit,offset)).fetchall():
             r=dict(row);r['balance']=balance(c,r['id']);r['points']=r['balance']['tokens']/TOKENS_PER_POINT;r['meetings']=c.execute('SELECT COUNT(*) FROM meetings m JOIN workspaces w ON w.id=m.workspace_id WHERE w.user_id=?',(r['id'],)).fetchone()[0];result.append(r)
         return {'users':result,'total':count}
 

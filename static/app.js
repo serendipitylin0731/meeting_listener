@@ -228,7 +228,7 @@ async function boot() {
       return;
     }
     const peer = params.get("friend"), message = params.get("message");
-    if (/^[a-f0-9]{32}$/.test(peer || "")) {
+    if (/^(?:[0-9]{8}|[a-f0-9]{32})$/.test(peer || "")) {
       state.friendUid = peer;
       if (/^[1-9]\d*$/.test(message || "")) return await openFriendShare(Number(message));
       state.page = "friends";
@@ -1419,7 +1419,7 @@ async function sharedSeek(ms,rid,id) {
 async function adminUsers(offset=0) {
   if(!state.user.developer)return;
   const q=state.adminSearch||'',r=await api(`/api/admin/users?q=${encodeURIComponent(q)}&offset=${offset}`);state.adminUsers=r.users;
-  $('#content').innerHTML=head('','用户管理',`${r.total} 位用户`,button('操作记录','adminAudit()'))+`<form id="userSearch" class="history-toolbar"><input name="q" aria-label="搜索用户" value="${esc(q)}" placeholder="邮箱或昵称"><button class="btn">搜索</button></form><div class="card admin-list">${r.users.map(u=>`<article class="admin-user"><div><strong>${esc(u.name)}</strong><p>${esc(u.email)}</p><small>${u.developer?'开发者 · 无限额度':`${formatMinutes(u.balance.minutes)} 分钟 · ${formatCredits(u.points)} 积分`}${u.disabled?' · 已停用':''}</small></div><div class="controls">${!u.developer?button('发放额度',`adminGrant('${u.id}')`,'small'):''}${button('修改昵称',`adminRename('${u.id}')`,'light small')}${!u.developer?button(u.disabled?'启用':'停用',`adminToggle('${u.id}',${!u.disabled})`,'light small'):''}${button('退出所有设备',`adminRevoke('${u.id}')`,'light small')}${button('重置密码',`adminPassword('${u.id}')`,'light small')}</div></article>`).join('')}</div><div class="controls">${offset?button('上一页',`adminUsers(${Math.max(0,offset-50)})`):''}${offset+50<r.total?button('下一页',`adminUsers(${offset+50})`):''}</div>`;
+  $('#content').innerHTML=head('','用户管理',`${r.total} 位用户`,button('操作记录','adminAudit()'))+`<form id="userSearch" class="history-toolbar"><input name="q" aria-label="搜索用户" value="${esc(q)}" placeholder="UID、邮箱或昵称"><button class="btn">搜索</button></form><div class="card admin-list">${r.users.map(u=>`<article class="admin-user"><div><strong>${esc(u.name)}</strong><p>${esc(u.email)} · UID ${esc(u.uid)}</p><small>${u.developer?'开发者 · 无限额度':`${formatMinutes(u.balance.minutes)} 分钟 · ${formatCredits(u.points)} 积分`}${u.disabled?' · 已停用':''}</small></div><div class="controls">${!u.developer?button('发放额度',`adminGrant('${u.id}')`,'small'):''}${button('修改昵称',`adminRename('${u.id}')`,'light small')}${!u.developer?button(u.disabled?'启用':'停用',`adminToggle('${u.id}',${!u.disabled})`,'light small'):''}${button('退出所有设备',`adminRevoke('${u.id}')`,'light small')}${button('重置密码',`adminPassword('${u.id}')`,'light small')}</div></article>`).join('')}</div><div class="controls">${offset?button('上一页',`adminUsers(${Math.max(0,offset-50)})`):''}${offset+50<r.total?button('下一页',`adminUsers(${offset+50})`):''}</div>`;
   $('#userSearch').onsubmit=e=>{e.preventDefault();state.adminSearch=e.target.elements.q.value;adminUsers()};
 }
 function adminGrant(id) { const u=state.adminUsers.find(x=>x.id===id),key=crypto.randomUUID();modal('发放额度',`<p>${esc(u.email)}</p>${field('转写分钟','minutes','','number','0')}${field('AI 积分','points','','number','0')}${field('备注','reason','','text','开发者发放')}`,async f=>{await api(`/api/admin/users/${id}/credits`,{method:'POST',body:{request_key:key,minutes:f.get('minutes'),points:f.get('points'),reason:f.get('reason')}});toast('额度已发放，永久有效');await adminUsers()},'发放');$('#field-minutes').step='0.5';$('#field-minutes').min='0';$('#field-points').step='0.001';$('#field-points').min='0'; }

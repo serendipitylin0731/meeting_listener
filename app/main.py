@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from .db import db, init, DATA
-from .core import is_unlimited,meeting_wallet,uid, now, expiry, hashed, verify, user, session, own_workspace, own_meeting, own_thread, balance, charge, refund
+from .core import public_uid,is_unlimited,meeting_wallet,uid, now, expiry, hashed, verify, user, session, own_workspace, own_meeting, own_thread, balance, charge, refund
 from .pay import PLANS, enabled, payment_url, apply_notification, sandbox_mode, current_config, order_matches_config, query_transaction, apply_verified_trade, valid_signature
 from . import providers
 from .media import media_binary
@@ -89,16 +89,18 @@ def register(data:Auth, response: __import__('fastapi').Response):
         u=uid(); c.execute('INSERT INTO users(id,email,password,name,created) VALUES(?,?,?,?,?)',(u,email,hashed(data.password),data.name.strip() or email.split('@')[0],now()))
         c.execute('INSERT INTO workspaces VALUES(?,?,?,?,?)',(uid(),u,'我的工作区','',now()))
         # No free credits in public registration: unverified signups would allow unlimited paid API use.
+        number=public_uid(c,u)
         token=session(c,u)
-    setcookie(response,token); return {'id':u,'email':email}
+    setcookie(response,token); return {'id':u,'uid':number,'email':email}
 
 @app.post('/api/login')
 def login(data:Auth, response: __import__('fastapi').Response):
     with db() as c:
         row=c.execute('SELECT * FROM users WHERE email=?',(data.email.strip().lower(),)).fetchone()
         if not row or row['disabled'] or not verify(data.password,row['password']): raise HTTPException(401,'邮箱或密码错误')
+        number=public_uid(c,row['id'])
         token=session(c,row['id'])
-    setcookie(response,token); return {'id':row['id'],'name':row['name']}
+    setcookie(response,token); return {'id':row['id'],'uid':number,'name':row['name']}
 
 @app.post('/api/logout')
 def logout(request:Request,response:__import__('fastapi').Response, u=Depends(user)):
@@ -118,7 +120,7 @@ def me(u=Depends(user)):
         available = balance(c, u['id'])
         show_plans = (not u['developer'] and not any(available.values()) and
                       not c.execute('SELECT 1 FROM billing_welcomes WHERE user_id=?', (u['id'],)).fetchone())
-        return {**u, 'uid': u['id'], 'avatar_version': avatar_version(c, u['id']), 'balance': available, 'show_plans': bool(show_plans)}
+        return {**u, 'avatar_version': avatar_version(c, u['id']), 'balance': available, 'show_plans': bool(show_plans)}
 
 @app.post('/api/me/billing-welcome')
 def saw_plans(u=Depends(user)):

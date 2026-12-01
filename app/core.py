@@ -17,11 +17,25 @@ def verify(password, stored):
         return hmac.compare_digest(raw[16:],hashlib.pbkdf2_hmac('sha256',password.encode(),raw[:16],310000))
     except Exception: return False
 
+def public_uid(c, userid):
+    return str(c.execute('SELECT number FROM user_numbers WHERE user_id=?', (userid,)).fetchone()[0])
+
+
+def resolve_uid(c, value):
+    # Existing bookmarked conversations and older clients may still use the internal ID.
+    if len(value) == 8 and value.isascii() and value.isdigit():
+        row = c.execute('SELECT user_id FROM user_numbers WHERE number=?', (int(value),)).fetchone()
+        if not row:
+            raise HTTPException(404, '未找到该 UID')
+        return row[0]
+    return value
+
+
 def user(request: Request):
     token=request.cookies.get('ef_session','')
     digest=hashlib.sha256(token.encode()).hexdigest()
     with db() as c:
-        row=c.execute('SELECT users.id,users.email,users.name,users.developer FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.id=? AND expires>? AND users.disabled=0',(digest,now())).fetchone()
+        row=c.execute('SELECT users.id,users.email,users.name,users.developer,CAST(n.number AS TEXT) uid FROM sessions JOIN users ON users.id=sessions.user_id JOIN user_numbers n ON n.user_id=users.id WHERE sessions.id=? AND expires>? AND users.disabled=0',(digest,now())).fetchone()
     if not row: raise HTTPException(401,'请先登录')
     return dict(row)
 

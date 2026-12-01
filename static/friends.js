@@ -6,12 +6,14 @@ function friendUrl(uid) {
 
 function addFriend() {
   modal("添加好友", field("对方的 UID","uid","粘贴 UID"), async form => {
-    const peer = form.get("uid").trim().toLowerCase();
-    if (!/^[a-f0-9]{32}$/.test(peer)) throw Error("请输入完整的 32 位 UID");
+    const peer = form.get("uid").trim();
+    if (!/^\d{8}$/.test(peer)) throw Error("请输入 8 位数字 UID");
     await api(friendUrl(peer)+"/request", {method:"POST"});
     await friendsPage();
     toast("已发送好友申请");
   }, "发送申请");
+  $("#field-uid").inputMode = "numeric";
+  $("#field-uid").maxLength = 8;
 }
 
 async function changeFriend(peer, action) {
@@ -25,7 +27,7 @@ async function changeFriend(peer, action) {
 function contactRows(list, group, selected) {
   return list.map(person => {
     const id = esc(person.uid);
-    const identity = profileAvatar(person) + `<span class="contact-name">${esc(person.name)}${group === "friends" ? "" : `<small title="${id}">UID · ${esc(person.uid.slice(-8))}</small>`}</span>`;
+    const identity = profileAvatar(person) + `<span class="contact-name">${esc(person.name)}${group === "friends" ? "" : `<small title="${id}">UID · ${esc(person.uid)}</small>`}</span>`;
     if (group === "friends") return `<button class="contact-select" data-uid="${id}" aria-pressed="${selected === person.uid}" onclick="selectFriend(this.dataset.uid)">${identity}</button>`;
     const controls = group === "incoming"
       ? '<button type="button" class="btn light small" data-action="accept">接受</button><button type="button" class="link" data-action="decline">拒绝</button>'
@@ -147,7 +149,7 @@ async function friendsPage() {
   async function refresh() {
     const data = await api("/api/friends");
     if (!root.isConnected) return;
-    const person = data.friends.find(p=>p.uid === state.friendUid) || data.friends[0];
+    const person = data.friends.find(p=>p.uid === state.friendUid || p.id === state.friendUid) || data.friends[0];
     const selected = person?.uid || null;
     state.friendUid = selected;
     const snapshot = JSON.stringify([data,selected]);
@@ -180,7 +182,7 @@ async function shareToFriend(kind, id) {
     const {friends} = await api("/api/friends");
     if (!friends.length) return toast("请先在「好友」中添加好友");
     const key = crypto.randomUUID();
-    modal("分享给好友", `<div class="field"><label for="sharePeer">选择好友</label><select id="sharePeer" name="peer">${friends.map(p=>`<option value="${esc(p.uid)}">${esc(p.name)} · ${esc(p.uid.slice(-6))}</option>`).join("")}</select></div>`,
+    modal("分享给好友", `<div class="field"><label for="sharePeer">选择好友</label><select id="sharePeer" name="peer">${friends.map(p=>`<option value="${esc(p.uid)}">${esc(p.name)} · ${esc(p.uid)}</option>`).join("")}</select></div>`,
       form=>sendFriendResource(form.get("peer"),kind,id,key),"发送分享");
   } catch (e) { toast(e.message); }
 }

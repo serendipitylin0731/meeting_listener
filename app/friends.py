@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .core import now, own_meeting, user
+from .core import now, own_meeting, resolve_uid, user
 from .db import DATA, db
 from .records import meeting_segments, own_recording
 from .sharing import public_meeting
@@ -53,23 +53,25 @@ def contacts(u=Depends(user)):
     me = u['id']
     groups = {'friends': [], 'incoming': [], 'outgoing': []}
     with db() as c:
-        result = c.execute('''SELECT u.id uid,u.name,a.version avatar_version,f.accepted,f.requester
+        result = c.execute('''SELECT u.id,CAST(n.number AS TEXT) uid,u.name,a.version avatar_version,f.accepted,f.requester
             FROM friendships f JOIN users u ON u.id=CASE WHEN low_uid=? THEN high_uid ELSE low_uid END
+            JOIN user_numbers n ON n.user_id=u.id
             LEFT JOIN user_avatars a ON a.user_id=u.id
             WHERE (low_uid=? OR high_uid=?) AND u.disabled=0 ORDER BY u.name,u.id''', (me,me,me))
         for row in result:
             group = 'friends' if row['accepted'] else 'outgoing' if row['requester'] == me else 'incoming'
-            groups[group].append({key: row[key] for key in ('uid','name','avatar_version')})
+            groups[group].append({key: row[key] for key in ('id','uid','name','avatar_version')})
     return groups
 
 
 @router.post('/api/friends/{peer}/request')
 def request_friend(peer: str, u=Depends(user)):
     me = u['id']
-    if peer == me:
-        raise HTTPException(400, '不能添加自己为好友')
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
+        peer = resolve_uid(c, peer)
+        if peer == me:
+            raise HTTPException(400, '不能添加自己为好友')
         if not c.execute("SELECT 1 FROM users WHERE id=? AND disabled=0 AND email NOT LIKE '%@wallet.evidenceflow.invalid'", (peer,)).fetchone():
             raise HTTPException(404, '未找到该 UID')
         c.execute('INSERT OR IGNORE INTO friendships(low_uid,high_uid,requester) VALUES(?,?,?)', (*sorted((me,peer)),me))
@@ -85,6 +87,7 @@ def request_friend(peer: str, u=Depends(user)):
 def accept_friend(peer: str, u=Depends(user)):
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
+        peer = resolve_uid(c, peer)
         row = relationship(c, u['id'], peer)
         if row['requester'] != peer:
             raise HTTPException(403, '仅接收方可以接受申请')
@@ -96,7 +99,7 @@ def accept_friend(peer: str, u=Depends(user)):
 def remove_friend(peer: str, pending: bool | None = None, u=Depends(user)):
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
-        row = relationship(c,u['id'],peer)
+        row = relationship(c,u['id'],resolve_uid(c,peer))
         if pending is not None and pending == bool(row['accepted']):
             raise HTTPException(409, '好友状态已更新，请重试')
         c.execute('DELETE FROM friendships WHERE id=?', (row['id'],))
@@ -108,7 +111,7 @@ def send_message(peer: str, d: MessageDraft, u=Depends(user)):
     me, key = u['id'], str(d.request_key)
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
-        fid = conversation(c,me,peer)
+        fid = conversation(c,me,resolve_uid(c,peer))
         rid = None if d.kind == 'text' else d.resource_id
         prior = c.execute('SELECT * FROM friend_messages WHERE friendship_id=? AND sender=? AND request_key=?',
                           (fid,me,key)).fetchone()
@@ -134,7 +137,7 @@ def messages(peer: str, before: int | None = Query(None,gt=0), after: int | None
         raise HTTPException(400, '分页方向无效')
     with db() as c:
         c.execute('BEGIN')
-        fid = conversation(c,u['id'],peer)
+        fid = conversation(c,u['id'],resolve_uid(c,peer))
         query = 'SELECT id,sender,kind,body,created FROM friend_messages WHERE friendship_id=?'
         if after is not None:
             rows = c.execute(query+' AND id>? ORDER BY id LIMIT 50', (fid,after)).fetchall()

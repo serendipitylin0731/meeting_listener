@@ -7,7 +7,7 @@ import zlib
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from .core import uid, user
+from .core import resolve_uid, uid, user
 from .db import db
 
 router = APIRouter()
@@ -56,12 +56,13 @@ def update_profile(d: ProfileUpdate, u=Depends(user)):
             c.execute('INSERT OR REPLACE INTO user_avatars(user_id,version,png) VALUES(?,?,?)', (u['id'], uid(), image))
         elif d.avatar_rgb == '':
             c.execute('DELETE FROM user_avatars WHERE user_id=?', (u['id'],))
-        return {'uid': u['id'], 'name': name, 'avatar_version': avatar_version(c, u['id'])}
+        return {'uid': u['uid'], 'name': name, 'avatar_version': avatar_version(c, u['id'])}
 
 
 @router.get('/api/profiles/{userid}/avatar')
 def avatar(userid: str, u=Depends(user)):
     with db() as c:
+        userid = resolve_uid(c, userid)
         if userid != u['id'] and not c.execute(
             'SELECT 1 FROM friendships JOIN users ON users.id=? AND users.disabled=0 WHERE low_uid=? AND high_uid=?',
             (userid, *sorted((userid, u['id']))),
