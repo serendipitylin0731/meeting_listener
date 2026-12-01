@@ -12,6 +12,8 @@ tmux new-session -d -s meeting 'cd /root/meeting_listener && exec env ENABLE_TES
 curl -fsS http://127.0.0.1:3820/api/health
 ```
 
+官网的[客户端下载页](https://www.serendipity-lin.cn/downloads)提供 Windows x64、macOS 通用版、Debian / Ubuntu amd64 和 Android 安装包。迁移站点时，把对应的 EXE、DMG、DEB 和 APK 单独复制到项目的 `release/` 目录，保留发布时的文件名，并确保服务进程可读。应用通过 `/download/windows`、`/download/macos`、`/download/linux` 和 `/download/android` 提供文件。安装包的 SHA-256 可在 GitHub Release 中核对。
+
 每次更新前备份 SQLite 数据库及源码，保留 `.env`、`keys/`、`data/`、`.venv/`；仅同步源代码。新版本启动时自动增加录音、标签和 token 额度字段，应先在 SQLite 备份上验证迁移。旧会议音频和转写迁入一条同 ID 的录音，原文标识、纪要、文件均保留；重复启动不会重复迁移。旧 AI 次数按每次 34,200 token 折算，历史使用、扣费来源和退款同步转换一次。旧订单价格与权益快照不变，旧按量包余量继续永久有效，已购订阅按原约定履约。本次迁移增加分享、录音纪要、声纹分组与开发者权限。旧企业入口和任务页关闭，历史交易保留；旧共享资料归回创建者。更新时不要覆盖生产数据库。
 
 以下是另行使用 `/opt/evidenceflow` 和 systemd 的完整安装参考，不要在当前 tmux 部署旁再启动第二个实例。

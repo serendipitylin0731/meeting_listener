@@ -6,32 +6,14 @@
     <meta name="theme-color" content="#f5f7fb" />
     <link rel="icon" type="image/svg+xml" href="/static/logo.svg" />
     <title>EvidenceFlow · 会议录音</title>
-    <script>
-      (() => {
-        try {
-          const t = localStorage.getItem("ef_theme");
-          const dark =
-            t === "dark" ||
-            (t !== "light" &&
-              matchMedia("(prefers-color-scheme: dark)").matches);
-          document.documentElement.dataset.theme = dark ? "dark" : "light";
-          document.documentElement.style.colorScheme = dark ? "dark" : "light";
-        } catch {
-          document.documentElement.dataset.theme = matchMedia(
-            "(prefers-color-scheme: dark)",
-          ).matches
-            ? "dark"
-            : "light";
-        }
-      })();
-    </script>
-    <link rel="stylesheet" href="/static/style.css?v=mobile-links2" />
+    <script src="/static/initial-theme.js"></script>
+    <link rel="stylesheet" href="/static/style.css?v=downloads1" />
   </head>
   <body>
     <div id="app"><div class="loading">正在打开 EvidenceFlow …</div></div>
     <div id="toast" role="status"></div>
     <script src="/static/profile.js?v=20261201i" defer></script>
     <script src="/static/friends.js?v=20261201l" defer></script>
-    <script src="/static/app.js?v=mobile-links2" defer></script>
+    <script src="/static/app.js?v=downloads1" defer></script>
   </body>
 </html>

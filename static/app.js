@@ -189,14 +189,12 @@ function modal(title, body, onSubmit, submit = "确认") {
 function field(label, name, placeholder = "", type = "text", value = "") {
   return `<div class="field"><label for="field-${name}">${label}</label><input id="field-${name}" name="${name}" type="${type}" placeholder="${placeholder}" value="${esc(value)}" required></div>`;
 }
-function mobileClientLinks() {
-  return `<div class="mobile-links">
-    <a class="mobile-link" href="/download/android" download title="下载安卓版" aria-label="下载安卓版">${icon("download",19)}<span>下载安卓版</span></a>
-    <a class="mobile-link" href="/static/mobile/index.html" title="iPhone / iPad 网页版" aria-label="iPhone / iPad 网页版">${icon("phone",19)}<span>iPhone / iPad 网页版</span></a>
-  </div>`;
+function downloadLink(showPlatforms = false) {
+  const platforms = showPlatforms ? "<small>Windows · macOS · Linux · Android</small>" : "";
+  return `<a class="download-entry" href="/downloads" title="下载客户端" aria-label="下载客户端" onclick="this.target = state.live || state.startingLive ? '_blank' : '_self'" rel="noopener">${icon("download", 20)}<span>下载客户端${platforms}</span></a>`;
 }
 function showAuth() {
-  app.innerHTML = mobileClient ? mobileAuth() : `<div class="auth-page"><div class="auth-art"><div class="brand"><span class="mark"><img src="/static/logo.svg" width="27" height="27" alt=""></span> EvidenceFlow</div><div class="auth-hero"><h1>会议录音助手</h1><p>录音、转写、纪要。</p></div><small>© EvidenceFlow</small></div><div class="auth-form"><div class="auth-appearance">${themeControl()}</div><div class="auth-box"><h2>${state.auth === "login" ? "登录" : "注册"}</h2><p>${state.auth === "login" ? "" : "填写邮箱和密码。"}</p><form id="authForm">${state.auth === "register" ? field("昵称", "name", "昵称") : ""}${field("邮箱", "email", "you@example.com", "email")}${field("密码", "password", "至少 8 位", "password")}<button class="btn full">${state.auth === "login" ? "登录" : "注册账号"}</button></form><p style="margin-top:20px;text-align:center">${state.auth === "login" ? "还没有账号？" : "已有账号？"} <button class="link" onclick="switchAuth()">${state.auth === "login" ? "创建账号" : "登录"}</button></p>${mobileClientLinks()}</div></div></div>`;
+  app.innerHTML = mobileClient ? mobileAuth() : `<div class="auth-page"><div class="auth-art"><div class="brand"><span class="mark"><img src="/static/logo.svg" width="27" height="27" alt=""></span> EvidenceFlow</div><div class="auth-hero"><h1>会议录音助手</h1><p>录音、转写、纪要。</p></div><small>© EvidenceFlow</small></div><div class="auth-form"><div class="auth-appearance">${themeControl()}</div><div class="auth-box"><h2>${state.auth === "login" ? "登录" : "注册"}</h2><p>${state.auth === "login" ? "" : "填写邮箱和密码。"}</p><form id="authForm">${state.auth === "register" ? field("昵称", "name", "昵称") : ""}${field("邮箱", "email", "you@example.com", "email")}${field("密码", "password", "至少 8 位", "password")}<button class="btn full">${state.auth === "login" ? "登录" : "注册账号"}</button></form><p style="margin-top:20px;text-align:center">${state.auth === "login" ? "还没有账号？" : "已有账号？"} <button class="link" onclick="switchAuth()">${state.auth === "login" ? "创建账号" : "登录"}</button></p>${downloadLink(true)}</div></div></div>`;
   $("#authForm").onsubmit = async (e) => {
     e.preventDefault();
     let d = Object.fromEntries(new FormData(e.target));
@@ -272,7 +270,6 @@ function icon(name, size = 22) {
     plus: '<path d="M12 5v14M5 12h14"/>',
     moon: '<path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13z"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',
-    phone: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/>',
     monitor: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3m-4 0h8"/>',
     panel:
       '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
@@ -350,7 +347,7 @@ function shell() {
     )
     .join(
       "",
-    )}${mobileClientLinks()}</nav><div class="sidebar-usage">${sidebarQuota()}</div></aside><main class="main"><header class="topbar"><div class="crumb"><b>${{ home: "开始会议", friends: "好友", friendShare: "好友分享", meetings: "会议记录", meeting: "会议详情", recording: "录音详情", admin: "用户管理", billing: "套餐与额度", checkout: "确认购买", purchaseHistory: "购买记录", usageHistory: "使用记录" }[state.page] || ""}</b></div><div class="header-actions">${themeControl()}<button class="user account-button" aria-label="我的账号" onclick="accountMenu()">${profileAvatar(state.user)}<span class="account-name">${esc(state.user.name)}</span></button></div></header><div class="content" id="content"></div></main></div>`;
+    )}${downloadLink()}</nav><div class="sidebar-usage">${sidebarQuota()}</div></aside><main class="main"><header class="topbar"><div class="crumb"><b>${{ home: "开始会议", friends: "好友", friendShare: "好友分享", meetings: "会议记录", meeting: "会议详情", recording: "录音详情", admin: "用户管理", billing: "套餐与额度", checkout: "确认购买", purchaseHistory: "购买记录", usageHistory: "使用记录" }[state.page] || ""}</b></div><div class="header-actions">${themeControl()}<button class="user account-button" aria-label="我的账号" onclick="accountMenu()">${profileAvatar(state.user)}<span class="account-name">${esc(state.user.name)}</span></button></div></header><div class="content" id="content"></div></main></div>`;
   refreshSidebarQuota();
 }
 

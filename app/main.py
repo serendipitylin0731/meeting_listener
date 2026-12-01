@@ -692,15 +692,28 @@ async def alipay_notify(request:Request):
                 c.execute('INSERT INTO payment_events VALUES(?,?,?,?,?)',(uid(),params['out_trade_no'],'notify','accepted' if ok else 'rejected',now()))
     return 'success' if ok else 'failure'
 
-ANDROID_INSTALLER = Path(__file__).resolve().parents[1] / 'release' / 'EvidenceFlow-Android-1.0.1.apk'
+RELEASE_DIR = Path(__file__).resolve().parents[1] / 'release'
+INSTALLERS = {
+    'android': ('EvidenceFlow-Android-1.0.1.apk', 'application/vnd.android.package-archive'),
+    'windows': ('EvidenceFlow-Windows-1.0.0-x64.exe', 'application/vnd.microsoft.portable-executable'),
+    'macos': ('EvidenceFlow-macOS-1.0.0-universal.dmg', 'application/x-apple-diskimage'),
+    'linux': ('EvidenceFlow-Linux-1.0.0-amd64.deb', 'application/vnd.debian.binary-package'),
+}
 
-@app.api_route('/download/android', methods=['GET', 'HEAD'])
-def download_android():
-    if not ANDROID_INSTALLER.is_file():
-        raise HTTPException(404, '安卓安装包暂未发布')
-    return FileResponse(ANDROID_INSTALLER, filename=ANDROID_INSTALLER.name,
-                        media_type='application/vnd.android.package-archive',
+@app.api_route('/download/{platform}', methods=['GET', 'HEAD'])
+def download_installer(platform: str):
+    if platform not in INSTALLERS:
+        raise HTTPException(404, '未找到安装包')
+    filename, media_type = INSTALLERS[platform]
+    path = RELEASE_DIR / filename
+    if path.is_symlink() or not path.is_file():
+        raise HTTPException(404, '安卓安装包暂未发布' if platform == 'android' else '安装包暂未发布')
+    return FileResponse(path, filename=filename, media_type=media_type,
                         headers={'Cache-Control': 'no-cache'})
+
+@app.api_route('/downloads', methods=['GET', 'HEAD'])
+def downloads_page():
+    return FileResponse('static/downloads.html')
 
 app.mount('/static',StaticFiles(directory='static'),name='static')
 @app.get('/')

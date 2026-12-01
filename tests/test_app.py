@@ -392,15 +392,36 @@ def test_temporary_test_plan_is_opt_in_and_paid_order_survives_disable(client,mo
     with db() as c: assert c.execute('SELECT COUNT(*) n FROM entitlements WHERE order_id=?',(order['id'],)).fetchone()['n']==1
 
 
-def test_public_android_download_only_serves_installer(client, tmp_path, monkeypatch):
+@pytest.mark.parametrize(('platform', 'filename', 'media_type'), [
+    ('android', 'EvidenceFlow-Android-1.0.1.apk', 'application/vnd.android.package-archive'),
+    ('windows', 'EvidenceFlow-Windows-1.0.0-x64.exe', 'application/vnd.microsoft.portable-executable'),
+    ('macos', 'EvidenceFlow-macOS-1.0.0-universal.dmg', 'application/x-apple-diskimage'),
+    ('linux', 'EvidenceFlow-Linux-1.0.0-amd64.deb', 'application/vnd.debian.binary-package'),
+])
+def test_public_installer_download(client, tmp_path, monkeypatch, platform, filename, media_type):
     from app import main
-    installer = tmp_path / 'EvidenceFlow-Android-1.0.1.apk'
-    monkeypatch.setattr(main, 'ANDROID_INSTALLER', installer)
-    assert client.get('/download/android').status_code == 404
-    installer.write_bytes(b'APK-test-content')
-    r = client.get('/download/android')
+    monkeypatch.setattr(main, 'RELEASE_DIR', tmp_path)
+    url = f'/download/{platform}'
+    assert client.get(url).status_code == 404
+    installer = tmp_path / filename
+    installer.write_bytes(b'installer-content')
+    r = client.get(url)
     assert r.status_code == 200 and r.content == installer.read_bytes()
-    assert r.headers['content-type'] == 'application/vnd.android.package-archive'
-    assert installer.name in r.headers['content-disposition']
-    assert client.head('/download/android').headers['content-length'] == str(installer.stat().st_size)
-    assert client.get('/download/android/evidenceflow-private.tar').status_code == 404
+    assert r.headers['content-type'] == media_type
+    assert r.headers['content-disposition'] == f'attachment; filename="{filename}"'
+    head = client.head(url)
+    assert head.status_code == 200 and head.content == b''
+    assert head.headers['content-length'] == str(installer.stat().st_size)
+    partial = client.get(url, headers={'Range': 'bytes=0-3'})
+    assert partial.status_code == 206 and partial.content == b'inst'
+
+
+def test_downloads_only_serve_named_installers(client, tmp_path, monkeypatch):
+    from app import main
+    monkeypatch.setattr(main, 'RELEASE_DIR', tmp_path)
+    private = tmp_path / 'evidenceflow-private.tar'
+    private.write_bytes(b'private test data')
+    (tmp_path / 'EvidenceFlow-Windows-1.0.0-x64.exe').symlink_to(private)
+    for path in ('windows', private.name, 'android/' + private.name,
+                 '%2e%2e%2frelease%2f' + private.name, 'ios'):
+        assert client.get('/download/' + path).status_code == 404

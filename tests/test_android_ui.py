@@ -79,7 +79,44 @@ def test_mobile_navigation_settings_and_meeting(phone_url):
         browser.close()
 
 
-def test_purchase_buttons_on_phone_and_download_links_on_web(phone_url):
+def test_public_installer_links_from_login_and_collapsed_sidebar(phone_url):
+    origin = phone_url.split('/static/')[0]
+    with playwright.sync_playwright() as engine:
+        if not Path(engine.chromium.executable_path).is_file():
+            pytest.skip("Install Playwright Chromium to exercise downloads")
+        browser = engine.chromium.launch(channel="chromium")
+        page = browser.new_page(viewport={"width": 1280, "height": 850})
+        expect = playwright.expect
+        page.goto(origin)
+        entry = page.get_by_role("link", name="下载客户端", exact=True)
+        expect(entry).to_have_attribute("href", "/downloads")
+        entry.click()
+        expect(page.get_by_role("heading", name="下载客户端")).to_be_visible()
+        installers = page.locator("main a[download]")
+        expect(installers).to_have_count(4)
+        for platform in ("Windows", "macOS", "Linux", "Android"):
+            link = page.get_by_role("link", name=f"下载 {platform} 安装包")
+            expect(link).to_be_visible()
+            expect(link).to_have_attribute("href", f"/download/{platform.lower()}")
+        page.set_viewport_size({"width": 360, "height": 760})
+        assert page.evaluate("document.documentElement.scrollWidth") == 360
+        page.set_viewport_size({"width": 1280, "height": 850})
+        page.get_by_role('link', name='返回首页').click()
+        assert page.request.post(origin + '/api/register', data={
+            'email': 'client-downloads@example.test', 'password': 'download-test', 'name': '下载测试'
+        }).ok
+        page.reload()
+        entry = page.get_by_role('navigation', name='主导航').get_by_role('link', name='下载客户端')
+        expect(entry).to_be_visible()
+        page.get_by_role('button', name='收起侧栏').click()
+        expect(entry.locator("span")).to_be_hidden()
+        expect(entry.locator("svg")).to_be_visible()
+        entry.click()
+        expect(page.get_by_role('link', name='下载 Windows 安装包')).to_be_visible()
+        browser.close()
+
+
+def test_purchase_buttons_on_phone(phone_url):
     from urllib.parse import urlsplit
     origin = phone_url.split('/static/')[0]
     with playwright.sync_playwright() as engine:
@@ -88,14 +125,9 @@ def test_purchase_buttons_on_phone_and_download_links_on_web(phone_url):
         browser = engine.chromium.launch(channel="chromium")
         page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True)
         expect = playwright.expect
-        page.goto(origin)
-        expect(page.get_by_role("link", name="下载安卓版")).to_have_attribute("href", "/download/android")
-        expect(page.get_by_role("link", name="iPhone / iPad 网页版")).to_have_attribute("href", "/static/mobile/index.html")
         assert page.request.post(origin + '/api/register', data={
             'email': 'mobile-checkout@example.test', 'password': 'mobile-purchase-test', 'name': '手机测试'
         }).ok
-        page.reload()
-        expect(page.get_by_role('navigation').get_by_role('link', name='下载安卓版')).to_be_visible()
         actions = []
         page.on("request", lambda r: actions.append(urlsplit(r.url).path) if r.method == "POST" else None)
 
