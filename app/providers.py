@@ -1,11 +1,14 @@
 import asyncio, os, uuid
 import httpx
 
+FILE_RESOURCE = 'volc.seedasr.auc'
+STREAM_RESOURCE = 'volc.seedasr.sauc.duration'
+
 ASR_URL='https://openspeech.bytedance.com/api/v3/auc/bigmodel/'
 def asr_headers(task):
     key=os.getenv('DOUBAO_VOICE_API','').strip()
     if not key: raise RuntimeError('未配置豆包录音识别 API Key')
-    return {'X-Api-Key':key,'X-Api-Resource-Id':'volc.seedasr.auc','X-Api-Request-Id':task,'X-Api-Sequence':'-1'}
+    return {'X-Api-Key':key,'X-Api-Resource-Id':FILE_RESOURCE,'X-Api-Request-Id':task,'X-Api-Sequence':'-1'}
 
 async def submit_asr(task,url):
     body={'user':{'uid':'evidenceflow'},'audio':{'url':url,'format':'mp3'},'request':{'model_name':'bigmodel','enable_speaker_info':True,'show_utterances':True}}

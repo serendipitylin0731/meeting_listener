@@ -23,6 +23,12 @@ EvidenceFlow 提供会议录音上传、实时录入、转写校对、纪要、�
 .venv/bin/python -m scripts.set_developer serendipity_lin@sjtu.edu.cn
 ```
 
+### 管理员查看模型服务余额
+
+进入「套餐与额度」即可刷新供应商余额。会议问答、纪要生成和改写共用 DeepSeek 账户，查询复用 `DEEPSEEK_API`。 [DeepSeek 余额接口](https://api-docs.deepseek.com/zh-cn/api/get-user-balance/)
+
+实时转写和录音转写分别查询所属火山引擎项目的预付资源包。按量付费时可以查看同一火山引擎账户的可用金额。服务器 `.env` 中的 `VOLCENGINE_ACCESS_KEY` 和 `VOLCENGINE_SECRET_KEY` 应属于语音服务所在账户，具备查询资源包和账户余额的只读权限。两个项目名分别填入 `DOUBAO_STREAM_PROJECT` 和 `DOUBAO_VOICE_PROJECT`，均默认使用 `default`。修改后重启服务。 [资源包接口](https://api.volcengine.com/api-docs/view?action=ResourcePacksStatus&serviceCode=speech_saas_prod&version=2025-05-20) · [资金余额接口](https://docs.volcengine.com/docs/billing-center/query-balance-acct-query-user-account-balance-information?lang=zh)
+
 ## 在本机启动
 
 需要 Python 3.11 或以上、ffmpeg/ffprobe。执行：

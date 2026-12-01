@@ -744,7 +744,7 @@ async def live_recording(ws,mid=None,rid=None):
     try:
         key=os.getenv('DOUBAO_STREAM_API','').strip()
         if not key: raise RuntimeError('未配置实时语音 API Key')
-        headers={'X-Api-Key':key,'X-Api-Resource-Id':'volc.seedasr.sauc.duration','X-Api-Request-Id':str(uuid.uuid4())}
+        headers={'X-Api-Key':key,'X-Api-Resource-Id':providers.STREAM_RESOURCE,'X-Api-Request-Id':str(uuid.uuid4())}
         async with websockets.connect('wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async',additional_headers=headers,open_timeout=20,max_size=4*1024*1024) as upstream:
             payload={'user':{'uid':u['id']},'audio':{'format':'pcm','rate':16000,'bits':16,'channel':1},'request':{'model_name':'bigmodel','enable_nonstream':True,'show_utterances':True}}
             await upstream.send(frame([0x11,0x10,0x11,0],json.dumps(payload).encode()))

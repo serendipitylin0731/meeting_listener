@@ -1086,9 +1086,38 @@ function useRefill() {
     }
   }, "确认使用");
 }
+async function loadProviderBalances(panel) {
+  const refresh = panel.querySelector("button"), status = panel.querySelector("[role=status]");
+  const rows = panel.querySelector(".provider-rows");
+  refresh.disabled = true;
+  status.textContent = "正在查询…";
+  try {
+    const data = await api("/api/admin/provider-balances");
+    if (!panel.isConnected) return;
+    rows.innerHTML = data.rows.map(row => {
+      const amounts = row.amounts.map(amount => `<strong>${esc(amount.value)} <small>${esc(amount.unit)}</small></strong>`).join("");
+      return `<article class="card provider-card"><h3>${esc(row.label)}</h3><p>${esc(row.model)}</p>
+        <div class="provider-amount">${amounts}</div>${row.note ? `<p class="provider-note">${esc(row.note)}</p>` : ""}
+        <p class="provider-scope">${esc(row.scope)}</p></article>`;
+    }).join("");
+    status.textContent = "查询于 " + new Date(data.checked_at).toLocaleTimeString("zh-CN");
+  } catch (e) {
+    status.textContent = "查询失败，可点击刷新重试";
+  } finally {
+    refresh.disabled = false;
+  }
+}
 function renderBilling() {
   if (state.billingData.unlimited) {
-    $("#content").innerHTML=head("","当前剩余额度","",button("使用记录","go('usageHistory')"))+`<section class="card"><h2>开发者</h2><div class="absolute-balances"><div><strong>∞</strong><span>转写分钟</span></div><div><strong>∞</strong><span>AI 积分</span></div></div></section>`; return;
+    $("#content").innerHTML = head("","当前剩余额度","",button("使用记录","go('usageHistory')")) +
+      `<section class="card"><h2>开发者</h2><div class="absolute-balances"><div><strong>∞</strong><span>转写分钟</span></div><div><strong>∞</strong><span>AI 积分</span></div></div></section>
+      <section id="providerBalances" aria-labelledby="providerTitle"><header class="section-head">
+        <h2 id="providerTitle">模型服务余额</h2><div class="controls"><span class="row-sub" role="status"></span><button class="btn light small">刷新</button></div>
+      </header><div class="provider-rows"></div></section>`;
+    const panel = $("#providerBalances");
+    panel.querySelector("button").onclick = () => loadProviderBalances(panel);
+    loadProviderBalances(panel);
+    return;
   }
   const b = state.billingData;
   const history = `<div class="controls">${button("购买记录","go('purchaseHistory')")}${button("使用记录","go('usageHistory')")}</div>`;

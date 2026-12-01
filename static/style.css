@@ -3311,3 +3311,15 @@ html[data-theme="dark"] { --night-glow: #4275b83b; --night-dot: #83b0ed38; }
 @media (max-width: 900px) {
   .sidebar-bucket + .sidebar-bucket { border: 0; padding-top: 0; }
 }
+
+#providerBalances { margin-top: 26px; }
+#providerBalances .section-head { flex-wrap: wrap; gap: 8px 16px; }
+.provider-rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 14px; }
+.provider-card { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.provider-card h3 { margin: 0; }
+.provider-card p { margin: 5px 0 0; color: var(--muted); font-size: 13px; }
+.provider-amount { display: flex; flex-wrap: wrap; gap: 12px; font-size: 24px; font-variant-numeric: tabular-nums; }
+.provider-amount:not(:empty), .provider-card .provider-note { margin-top: 16px; }
+.provider-amount small { font-size: 13px; font-weight: normal; }
+.provider-card .provider-note { color: var(--ink); }
+.provider-card .provider-scope { margin-top: auto; padding-top: 14px; }

@@ -1,10 +1,11 @@
 """Explicit, audited developer operations. Roles are granted offline only."""
 import json
 from decimal import Decimal
-from fastapi import APIRouter,Depends,HTTPException
+from fastapi import APIRouter,Depends,HTTPException,Response
 from pydantic import BaseModel,Field
 from .db import db
 from .core import developer,uid,now,expiry,hashed,balance,is_unlimited
+from .provider_balances import provider_balances
 from .catalog import PERPETUAL_EXPIRY,TOKENS_PER_POINT,PLANS
 router=APIRouter()
 class Grant(BaseModel):
@@ -82,3 +83,9 @@ def reset_password(userid:str,d:ResetPassword,u=Depends(developer)):
 @router.get('/api/admin/audit')
 def audit_log(u=Depends(developer)):
     with db() as c:return [dict(r) for r in c.execute('SELECT a.*,u.email target_email FROM admin_audit a JOIN users u ON u.id=a.target_id ORDER BY a.created DESC LIMIT 100')]
+
+
+@router.get('/api/admin/provider-balances')
+async def get_provider_balances(response: Response, u=Depends(developer)):
+    response.headers['Cache-Control'] = 'private, no-store'
+    return await provider_balances()
