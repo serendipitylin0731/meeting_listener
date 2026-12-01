@@ -15,6 +15,7 @@ from .media import media_binary
 from .summaries import summary_plan, generate_summary_text
 from .ai_usage import reserve_ai,settle_ai,metered
 from .catalog import token_quota,TOKENS_PER_POINT
+from .friends import router as friends_router
 from .profile import router as profile_router, avatar_version
 from .admin import router as admin_router
 from .sharing import router as sharing_router
@@ -28,6 +29,7 @@ init()
 app.include_router(records_router)
 app.include_router(admin_router)
 app.include_router(profile_router)
+app.include_router(friends_router)
 app.include_router(sharing_router)
 app.include_router(copy_router)
 app.include_router(export_router)

@@ -34,17 +34,21 @@ def normalize_tags(tags):
     if len(result)>12:raise HTTPException(400,'每条录音最多 12 个标签')
     return result
 
-def recording_list(c,mid):
+def recording_list(c,mid,rid=None):
     result=[]
-    for row in c.execute('SELECT * FROM recordings WHERE meeting_id=? ORDER BY created,id',(mid,)):
+    where = 'meeting_id=?' if rid is None else 'meeting_id=? AND id=?'
+    params = (mid,) if rid is None else (mid,rid)
+    for row in c.execute('SELECT * FROM recordings WHERE '+where+' ORDER BY created,id',params):
         r=dict(row);r['has_audio']=bool(r.pop('audio_path'));r.pop('original_path',None)
         r['tags']=[x['tag'] for x in c.execute('SELECT tag FROM recording_tags WHERE recording_id=? ORDER BY tag',(r['id'],))]
         r['segment_count']=c.execute('SELECT COUNT(*) FROM segments WHERE recording_id=?',(r['id'],)).fetchone()[0]
         result.append(r)
     return result
 
-def meeting_segments(c,mid):
-    return [dict(x) for x in c.execute("SELECT s.id,s.start_ms,s.end_ms,s.speaker,s.speaker_id,s.speaker_override,s.text,s.recording_id,COALESCE(r.title,'') recording_title FROM segments s LEFT JOIN recordings r ON r.id=s.recording_id WHERE s.meeting_id=? ORDER BY COALESCE(r.created,''),COALESCE(r.id,''),s.start_ms,s.rowid",(mid,))]
+def meeting_segments(c,mid,rid=None):
+    where = 's.meeting_id=?' if rid is None else 's.meeting_id=? AND s.recording_id=?'
+    params = (mid,) if rid is None else (mid,rid)
+    return [dict(x) for x in c.execute("SELECT s.id,s.start_ms,s.end_ms,s.speaker,s.speaker_id,s.speaker_override,s.text,s.recording_id,COALESCE(r.title,'') recording_title FROM segments s LEFT JOIN recordings r ON r.id=s.recording_id WHERE "+where+" ORDER BY COALESCE(r.created,''),COALESCE(r.id,''),s.start_ms,s.rowid",params)]
 
 def sync_meeting(c,mid):
     m=c.execute('SELECT summary FROM meetings WHERE id=?',(mid,)).fetchone()

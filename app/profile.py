@@ -62,7 +62,10 @@ def update_profile(d: ProfileUpdate, u=Depends(user)):
 @router.get('/api/profiles/{userid}/avatar')
 def avatar(userid: str, u=Depends(user)):
     with db() as c:
-        if userid != u['id']:
+        if userid != u['id'] and not c.execute(
+            'SELECT 1 FROM friendships JOIN users ON users.id=? AND users.disabled=0 WHERE low_uid=? AND high_uid=?',
+            (userid, *sorted((userid, u['id']))),
+        ).fetchone():
             raise HTTPException(404, '头像不存在')
         row = c.execute('SELECT png FROM user_avatars WHERE user_id=?', (userid,)).fetchone()
         if not row:

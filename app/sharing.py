@@ -20,12 +20,14 @@ def share_for(c,request,sid):
     if not r:raise HTTPException(404,'分享已失效，请重新获取分享码')
     return r
 
-def public_meeting(c,mid):
+def public_meeting(c,mid,rid=None):
     m=c.execute('SELECT id,title,description,created,status,summary,summary_stale FROM meetings WHERE id=?',(mid,)).fetchone()
     if not m:raise HTTPException(404,'会议不存在')
-    data=dict(m);data['segments']=meeting_segments(c,mid)
+    # A direct recording share must not include its parent meeting's metadata.
+    data={} if rid else dict(m)
+    data['segments']=meeting_segments(c,mid,rid)
     allowed=('id','title','created','source_type','status','duration','summary','summary_stale','transcript_kind','tags','has_audio','segment_count')
-    data['recordings']=[{k:r[k] for k in allowed} for r in recording_list(c,mid)]
+    data['recordings']=[{k:r[k] for k in allowed} for r in recording_list(c,mid,rid)]
     return data
 
 @router.post('/api/meetings/{mid}/shares')

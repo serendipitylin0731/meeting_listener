@@ -134,6 +134,20 @@ def init():
         CREATE TABLE IF NOT EXISTS admin_audit(id TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES users(id),target_id TEXT NOT NULL REFERENCES users(id),action TEXT NOT NULL,details TEXT NOT NULL,created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS admin_grants(request_key TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES users(id),target_id TEXT NOT NULL REFERENCES users(id),entitlement_id TEXT NOT NULL REFERENCES entitlements(id),minutes REAL NOT NULL,tokens INTEGER NOT NULL,reason TEXT NOT NULL,created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS user_avatars(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,version TEXT NOT NULL,png BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS friendships(
+            id INTEGER PRIMARY KEY, low_uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            high_uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, requester TEXT NOT NULL,
+            accepted INTEGER NOT NULL DEFAULT 0 CHECK(accepted IN (0,1)), UNIQUE(low_uid,high_uid),
+            CHECK(low_uid < high_uid AND requester IN (low_uid,high_uid))
+        );
+        CREATE INDEX IF NOT EXISTS friendship_high ON friendships(high_uid);
+        CREATE TABLE IF NOT EXISTS friend_messages(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, friendship_id INTEGER NOT NULL REFERENCES friendships(id) ON DELETE CASCADE,
+            sender TEXT NOT NULL REFERENCES users(id), request_key TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('text','meeting','recording')), body TEXT NOT NULL,
+            resource_id TEXT, created TEXT NOT NULL, UNIQUE(friendship_id,sender,request_key)
+        );
+        CREATE INDEX IF NOT EXISTS friend_message_history ON friend_messages(friendship_id,id);
         CREATE TABLE IF NOT EXISTS billing_welcomes(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS schema_changes(version TEXT PRIMARY KEY,created TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS shares_meeting ON meeting_shares(meeting_id);
