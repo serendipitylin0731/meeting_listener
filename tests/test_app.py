@@ -124,8 +124,8 @@ def test_summary_extracts_only_sourced_actions(client,monkeypatch):
     monkeypatch.setattr(providers,'chat',reply)
     r=client.post(f'/api/meetings/{mid}/summary');assert r.status_code==200,r.text
     assert '```json' not in r.json()['summary']
-    tasks=client.get(f'/api/meetings/{mid}').json()['tasks']
-    assert len(tasks)==1 and tasks[0]['title']=='整理方案' and tasks[0]['source']==sid[:8]
+    assert 'tasks' not in client.get(f'/api/meetings/{mid}').json()
+    assert client.post(f'/api/meetings/{mid}/tasks',json={'title':'x'}).status_code==404
     assert client.get('/api/me').json()['balance']['tokens']==9*U
 
 def test_query_response_checks_exact_signed_bytes_and_encoding(monkeypatch,tmp_path):

@@ -1,6 +1,6 @@
 import base64, hashlib, hmac, os, secrets, uuid, json
 from datetime import datetime, timedelta, timezone
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Depends
 from .db import db
 from .catalog import token_quota
 
@@ -21,9 +21,21 @@ def user(request: Request):
     token=request.cookies.get('ef_session','')
     digest=hashlib.sha256(token.encode()).hexdigest()
     with db() as c:
-        row=c.execute('SELECT users.id,users.email,users.name FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.id=? AND expires>?',(digest,now())).fetchone()
+        row=c.execute('SELECT users.id,users.email,users.name,users.developer FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.id=? AND expires>? AND users.disabled=0',(digest,now())).fetchone()
     if not row: raise HTTPException(401,'请先登录')
     return dict(row)
+
+def is_unlimited(c,userid):
+    r=c.execute('SELECT developer,disabled FROM users WHERE id=?',(userid,)).fetchone()
+    return bool(r and r['developer'] and not r['disabled'])
+
+def developer(u=Depends(user)):
+    if not u.get('developer'):raise HTTPException(403,'仅开发者可操作')
+    return u
+
+def meeting_wallet(c,mid,userid):
+    m=own_meeting(c,mid,userid)
+    return c.execute('SELECT user_id FROM workspaces WHERE id=?',(m['workspace_id'],)).fetchone()[0]
 
 def session(c, user_id):
     token=secrets.token_urlsafe(32)
@@ -32,12 +44,7 @@ def session(c, user_id):
 
 def own_workspace(c,wid,userid):
     row=c.execute('SELECT * FROM workspaces WHERE id=? AND user_id=?',(wid,userid)).fetchone()
-    if not row:
-        org=c.execute('SELECT id FROM organizations WHERE workspace_id=?',(wid,)).fetchone()
-        if not org:raise HTTPException(404,'工作区不存在')
-        from .organizations import member
-        member(c,org['id'],userid)
-        row=c.execute('SELECT * FROM workspaces WHERE id=?',(wid,)).fetchone()
+    if not row:raise HTTPException(404,'会议不存在')
     return row
 
 def own_meeting(c,mid,userid):
@@ -90,7 +97,7 @@ def quota_overview(c,userid):
     def percent(left,used):return min(100,round(left/(left+used)*100,1)) if left+used else 0
     subscription=bool(c.execute("SELECT 1 FROM entitlements WHERE user_id=? AND kind='subscription' AND expires>? AND created<=? LIMIT 1",(userid,now(),now())).fetchone())
     display_bucket='subscription' if subscription else 'package'
-    return {'balance':total,'balance_breakdown':buckets,'has_subscription':subscription,'display_bucket':display_bucket,
+    return {'unlimited':is_unlimited(c,userid),'balance':total,'balance_breakdown':buckets,'has_subscription':subscription,'display_bucket':display_bucket,
             'display':{'minutes':buckets[display_bucket]['minutes'],'points':buckets[display_bucket]['tokens']/1000},
             'points':{k:b['tokens']/1000 for k,b in buckets.items()},
             'bucket_percent':{bucket:{kind:percent(buckets[bucket][kind],spent[bucket][kind]) for kind in ('minutes','tokens')} for bucket in buckets},
@@ -99,6 +106,8 @@ def quota_overview(c,userid):
 
 def charge(c,userid,kind,amount,description,actor_id=None):
     if kind not in ('minutes','requests','tokens') or amount<1: raise ValueError('invalid charge')
+    if is_unlimited(c,userid):
+        use=uid();c.execute('INSERT INTO usage(id,user_id,kind,amount,description,created,actor_id,unlimited) VALUES(?,?,?,?,?,?,?,1)',(use,userid,kind,amount,description,now(),actor_id or userid));return use
     refresh_cycles(c,userid)
     rows=c.execute(f"SELECT id,{kind} AS available FROM entitlements WHERE user_id=? AND expires>? AND created<=? AND {kind}>0 ORDER BY CASE WHEN kind='subscription' THEN 0 ELSE 1 END,expires,created,id",(userid,now(),now())).fetchall()
     if sum(r['available'] for r in rows)<amount: raise HTTPException(402,'可用额度不足，请先购买套餐')
@@ -114,8 +123,10 @@ def charge(c,userid,kind,amount,description,actor_id=None):
 
 def restore_usage(c,usage_id,amount):
     if amount<=0:return
-    row=c.execute('SELECT kind,amount FROM usage WHERE id=?',(usage_id,)).fetchone()
+    row=c.execute('SELECT kind,amount,unlimited FROM usage WHERE id=?',(usage_id,)).fetchone()
     if not row or amount>row['amount']:raise RuntimeError('无效的额度返还')
+    if row['unlimited']:
+        c.execute('UPDATE usage SET amount=amount-? WHERE id=?',(amount,usage_id));return
     left=amount
     for a in c.execute('SELECT * FROM usage_allocations WHERE usage_id=? ORDER BY rowid DESC',(usage_id,)).fetchall():
         restored=min(left,a['amount']);c.execute(f'UPDATE entitlements SET {row["kind"]}={row["kind"]}+? WHERE id=?',(restored,a['entitlement_id']))

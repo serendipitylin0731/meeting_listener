@@ -34,7 +34,6 @@ def init():
         CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY,workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,title TEXT NOT NULL,meeting_id TEXT,created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,role TEXT NOT NULL,content TEXT NOT NULL,created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS proposals(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,base_summary TEXT NOT NULL,content TEXT NOT NULL,status TEXT NOT NULL,created TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,title TEXT NOT NULL,owner TEXT NOT NULL DEFAULT '',due TEXT NOT NULL DEFAULT '',done INTEGER NOT NULL DEFAULT 0,source TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),plan TEXT NOT NULL,amount INTEGER NOT NULL,status TEXT NOT NULL,trade_no TEXT,created TEXT NOT NULL,paid_at TEXT);
         CREATE TABLE IF NOT EXISTS payment_events(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),kind TEXT NOT NULL,result TEXT NOT NULL,created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS entitlements(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),order_id TEXT UNIQUE REFERENCES orders(id),plan TEXT NOT NULL,minutes INTEGER NOT NULL,requests INTEGER NOT NULL,expires TEXT NOT NULL,created TEXT NOT NULL);
@@ -98,9 +97,6 @@ def init():
             c.execute("UPDATE usage SET amount=amount*34200,kind='tokens' WHERE kind='requests'")
         c.execute('CREATE UNIQUE INDEX IF NOT EXISTS orders_trade_no_unique ON orders(trade_no) WHERE trade_no IS NOT NULL')
         c.executescript('''
-        CREATE TABLE IF NOT EXISTS organizations(id TEXT PRIMARY KEY,name TEXT NOT NULL,owner_id TEXT NOT NULL REFERENCES users(id),wallet_user_id TEXT NOT NULL UNIQUE REFERENCES users(id),workspace_id TEXT NOT NULL UNIQUE REFERENCES workspaces(id),created TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS organization_members(organization_id TEXT NOT NULL REFERENCES organizations(id),user_id TEXT NOT NULL REFERENCES users(id),role TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(organization_id,user_id));
-        CREATE TABLE IF NOT EXISTS organization_invites(id TEXT PRIMARY KEY,organization_id TEXT NOT NULL REFERENCES organizations(id),token_hash TEXT NOT NULL UNIQUE,expires TEXT NOT NULL,created_by TEXT NOT NULL REFERENCES users(id),used_by TEXT REFERENCES users(id),created TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS subscription_periods(id TEXT PRIMARY KEY,order_id TEXT NOT NULL REFERENCES orders(id),cycle INTEGER NOT NULL,user_id TEXT NOT NULL REFERENCES users(id),plan_snapshot TEXT NOT NULL,starts TEXT NOT NULL,ends TEXT NOT NULL,price_cents REAL NOT NULL,minutes REAL NOT NULL,tokens REAL NOT NULL,entitlement_id TEXT REFERENCES entitlements(id),retired INTEGER NOT NULL DEFAULT 0,revision INTEGER NOT NULL DEFAULT 0,UNIQUE(order_id,cycle));
         CREATE TABLE IF NOT EXISTS checkout_quotes(id TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES users(id),user_id TEXT NOT NULL REFERENCES users(id),plan TEXT NOT NULL,mode TEXT NOT NULL,amount INTEGER NOT NULL,snapshot TEXT NOT NULL,expires TEXT NOT NULL,order_id TEXT REFERENCES orders(id));
         ''')
@@ -115,9 +111,32 @@ def init():
         c.executescript('''
         CREATE INDEX IF NOT EXISTS periods_wallet_time ON subscription_periods(user_id,retired,starts,ends);
         CREATE INDEX IF NOT EXISTS orders_wallet_pending ON orders(user_id,status,payment_expires);
-        CREATE INDEX IF NOT EXISTS members_user ON organization_members(user_id,organization_id);
         CREATE INDEX IF NOT EXISTS entitlements_wallet_time ON entitlements(user_id,expires,created);
         CREATE INDEX IF NOT EXISTS threads_meeting_creator ON threads(meeting_id,creator_id);
         ''')
+        for name,definition in {'developer':'INTEGER NOT NULL DEFAULT 0','disabled':'INTEGER NOT NULL DEFAULT 0'}.items():
+            if name not in {r['name'] for r in c.execute('PRAGMA table_info(users)')}:c.execute(f'ALTER TABLE users ADD COLUMN {name} {definition}')
+        if 'unlimited' not in {r['name'] for r in c.execute('PRAGMA table_info(usage)')}:c.execute('ALTER TABLE usage ADD COLUMN unlimited INTEGER NOT NULL DEFAULT 0')
+        recording_fields={r['name'] for r in c.execute('PRAGMA table_info(recordings)')}
+        for name,definition in {'summary':"TEXT NOT NULL DEFAULT ''",'summary_stale':'INTEGER NOT NULL DEFAULT 0'}.items():
+            if name not in recording_fields:c.execute(f'ALTER TABLE recordings ADD COLUMN {name} {definition}')
+        if 'speaker_id' not in {r['name'] for r in c.execute('PRAGMA table_info(segments)')}:
+            c.execute("ALTER TABLE segments ADD COLUMN speaker_id TEXT NOT NULL DEFAULT ''")
+            c.execute("UPDATE segments SET speaker_id='legacy:' || speaker WHERE speaker LIKE '发言人 %'")
+        if 'speaker_override' not in {r['name'] for r in c.execute('PRAGMA table_info(segments)')}:c.execute('ALTER TABLE segments ADD COLUMN speaker_override INTEGER NOT NULL DEFAULT 0')
+        for name in ('qa_context','qa_fingerprint'):
+            if name not in {r['name'] for r in c.execute('PRAGMA table_info(meetings)')}:c.execute(f"ALTER TABLE meetings ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
+        c.executescript("""
+        CREATE TABLE IF NOT EXISTS recording_speakers(recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,speaker_id TEXT NOT NULL,name TEXT NOT NULL,PRIMARY KEY(recording_id,speaker_id));
+        CREATE TABLE IF NOT EXISTS recording_summary_versions(id TEXT PRIMARY KEY,recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,content TEXT NOT NULL,created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS meeting_shares(id TEXT PRIMARY KEY,meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,code_hash TEXT NOT NULL UNIQUE,created TEXT NOT NULL,expires TEXT NOT NULL,revoked INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS share_sessions(id TEXT PRIMARY KEY,share_id TEXT NOT NULL REFERENCES meeting_shares(id) ON DELETE CASCADE,expires TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS admin_audit(id TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES users(id),target_id TEXT NOT NULL REFERENCES users(id),action TEXT NOT NULL,details TEXT NOT NULL,created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS admin_grants(request_key TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES users(id),target_id TEXT NOT NULL REFERENCES users(id),entitlement_id TEXT NOT NULL REFERENCES entitlements(id),minutes REAL NOT NULL,tokens INTEGER NOT NULL,reason TEXT NOT NULL,created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS schema_changes(version TEXT PRIMARY KEY,created TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS shares_meeting ON meeting_shares(meeting_id);
+        """)
+        from .retirements import retire_enterprise
+        retire_enterprise(c)
         from .subscriptions import migrate_periods
         migrate_periods(c)

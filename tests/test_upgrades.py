@@ -90,36 +90,6 @@ def test_package_premiums_stacking_and_point_conversion(client):
     with db() as c:purchase(c,u,'sub_lite_1')
     q=client.get('/api/quota').json();assert q['display']=={'minutes':120,'points':160};assert q['points']['package']==400
 
-def test_enterprise_membership_sharing_private_chat_and_shared_metering(client,monkeypatch):
-    from app.ai_usage import record_tokens
-    owner=register(client,'company-owner@example.test');org=client.post('/api/organizations',json={'name':'测试企业'}).json()['id']
-    mid=client.post('/api/meetings',json={'title':'企业会议','organization_id':org}).json()['id'];private=client.post('/api/meetings',json={'title':'个人会议'}).json()['id']
-    with db() as c:
-        wallet=c.execute('SELECT wallet_user_id FROM organizations WHERE id=?',(org,)).fetchone()[0];purchase(c,wallet,'sub_business_1')
-    token=client.post(f'/api/organizations/{org}/invites').json()['token']
-    other=TestClient(app);uid=register(other,'company-member@example.test')
-    assert other.get(f'/api/meetings/{mid}').status_code==404
-    assert other.post('/api/organizations/join',json={'token':token}).status_code==200
-    assert other.get(f'/api/meetings/{mid}').status_code==200
-    assert other.get(f'/api/meetings/{private}').status_code==404
-    assert other.get('/api/meetings').json()==[]
-    assert [m['id'] for m in other.get('/api/meetings',params={'organization_id':org}).json()]==[mid]
-    finance=other.get('/api/billing',params={'organization_id':org}).json()
-    assert finance['orders']==[] and finance['subscriptions']==[] and finance['entitlements']==[]
-    assert other.post('/api/checkout/quote',json={'plan':'pack_small','organization_id':org}).status_code==403
-    tid=other.post(f'/api/meetings/{mid}/threads',json={'title':'个人问答'}).json()['id']
-    assert client.get(f'/api/threads/{tid}').status_code==404
-    async def answer(*a,**k):record_tokens(100,50);return '资料不足'
-    monkeypatch.setattr(providers,'chat',answer)
-    assert other.post(f'/api/threads/{tid}/messages',json={'text':'结论是什么'}).status_code==200
-    assert other.get('/api/me').json()['balance']['tokens']==0
-    assert client.get('/api/quota',params={'organization_id':org}).json()['display']['points']==6399.85
-    assert other.post(f'/api/meetings/{mid}/merge',json={'target_meeting_id':private}).status_code==404
-    assert client.post(f'/api/meetings/{mid}/merge',json={'target_meeting_id':private}).status_code==409
-    assert client.delete(f'/api/organizations/{org}/members/{uid}').status_code==200
-    assert other.get(f'/api/meetings/{mid}').status_code==404
-    third=TestClient(app);register(third,'company-third@example.test');assert third.post('/api/organizations/join',json={'token':token}).status_code==400
-    other.close();third.close()
 
 def test_quote_owner_scope_expiration_and_one_time_order_creation(client,monkeypatch):
     from app import main
@@ -169,26 +139,6 @@ def test_old_order_snapshot_keeps_old_package_price_and_credits(client):
         assert pay.apply_verified_trade(c,{'out_trade_no':oid,'trade_status':'TRADE_SUCCESS','trade_no':core.uid(),'total_amount':'9.90'},'query')
         assert core.balance(c,u)=={'minutes':60,'tokens':50000}
 
-def test_enterprise_transcription_and_auto_summary_charge_the_shared_wallet(client,monkeypatch,tmp_path):
-    import subprocess,time
-    from app.ai_usage import record_tokens
-    u=register(client,'company-asr@example.test');org=client.post('/api/organizations',json={'name':'识别企业'}).json()['id'];mid=client.post('/api/meetings',json={'title':'共享录音','organization_id':org}).json()['id']
-    with db() as c:
-        w=c.execute('SELECT wallet_user_id FROM organizations WHERE id=?',(org,)).fetchone()[0];purchase(c,w,'sub_business_1')
-    path=tmp_path/'shared.wav';subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i','sine=frequency=440:duration=1','-y',str(path)],check=True)
-    with path.open('rb') as f:rid=client.post(f'/api/meetings/{mid}/recordings',files={'file':('shared.wav',f,'audio/wav')}).json()['id']
-    async def submit(*a):pass
-    async def query_asr(*a):return {'utterances':[{'start_time':0,'end_time':500,'text':'会议结论'}]}
-    async def summary(*a,**k):record_tokens(100,50);return '会议纪要'
-    monkeypatch.setattr(providers,'submit_asr',submit);monkeypatch.setattr(providers,'query_asr',query_asr);monkeypatch.setattr(providers,'chat',summary)
-    assert client.post(f'/api/recordings/{rid}/transcribe').status_code==200
-    for _ in range(100):
-        m=client.get(f'/api/meetings/{mid}').json()
-        if m['summary']:break
-        time.sleep(.02)
-    assert m['summary']=='会议纪要'
-    q=client.get('/api/quota',params={'organization_id':org}).json();assert q['display']=={'minutes':3599,'points':6399.85}
-    assert client.get('/api/me').json()['balance']=={'minutes':0,'tokens':0}
 
 def test_restart_notification_after_source_expiry_still_grants_the_full_purchased_term(client,monkeypatch):
     freeze(monkeypatch,datetime(2028,1,1,tzinfo=timezone.utc));u=register(client,'late-restart@example.test')
@@ -210,30 +160,6 @@ def test_gateway_deadline_uses_china_timezone(monkeypatch):
     url=pay.payment_url({'id':'deadline-test','plan':'pack_small','amount':1990,'plan_snapshot':json.dumps(PLANS['pack_small']),'payment_expires':'2028-01-01T00:00:00+00:00'})
     biz=json.loads(parse_qs(urlparse(url).query)['biz_content'][0]);assert biz['time_expire']=='2028-01-01 08:00:00'
 
-def test_enterprise_live_recording_uses_company_minutes(client,monkeypatch):
-    import asyncio,gzip,struct,websockets
-    u=register(client,'company-live@example.test');oid=client.post('/api/organizations',json={'name':'实时企业'}).json()['id'];mid=client.post('/api/meetings',json={'title':'企业实时','organization_id':oid}).json()['id']
-    with db() as c:
-        w=c.execute('SELECT wallet_user_id FROM organizations WHERE id=?',(oid,)).fetchone()[0];purchase(c,w,'sub_business_1')
-    rid=client.post(f'/api/meetings/{mid}/recordings/live').json()['id']
-    class Upstream:
-        def __init__(self):self.q=asyncio.Queue()
-        async def __aenter__(self):return self
-        async def __aexit__(self,*args):pass
-        def __aiter__(self):return self
-        async def __anext__(self):
-            item=await self.q.get()
-            if item is None:raise StopAsyncIteration
-            return item
-        async def send(self,packet):
-            if packet[1]>>4==2 and packet[1]&15==0:
-                data=gzip.compress(json.dumps({'result':{'text':'共享实时文字'}}).encode());await self.q.put(bytes([0x11,0x90,0x11,0])+struct.pack('>I',len(data))+data)
-            elif packet[1]>>4==2 and packet[1]&15==2:await self.q.put(None)
-    monkeypatch.setattr(websockets,'connect',lambda *a,**kw:Upstream())
-    with client.websocket_connect(f'/api/recordings/{rid}/live') as ws:
-        ws.send_bytes(b'\0'*3200);assert ws.receive_json()['text']=='共享实时文字';ws.send_text('stop');assert ws.receive_json()['finished']
-    assert client.get('/api/quota',params={'organization_id':oid}).json()['display']['minutes']==3599
-    assert client.get('/api/me').json()['balance']['minutes']==0
 
 def test_only_one_pending_subscription_order_per_wallet(client,monkeypatch):
     from app import main
@@ -243,39 +169,13 @@ def test_only_one_pending_subscription_order_per_wallet(client,monkeypatch):
     assert client.post('/api/orders',json={'plan':'sub_standard_1','quote_id':second['id']}).status_code==409
     assert client.post('/api/checkout/quote',json={'plan':'sub_standard_1'}).status_code==409
 
-def test_enterprise_seat_limit_and_owner_protection(client):
-    u=register(client,'seat-owner@example.test');oid=client.post('/api/organizations',json={'name':'席位测试'}).json()['id']
-    members=[]
-    with db() as c:
-        for i in range(4):
-            who=core.uid();members.append(who);c.execute('INSERT INTO users VALUES(?,?,?,?,?)',(who,who+'@example.test','not-a-valid-password','成员',core.now()));c.execute('INSERT INTO organization_members VALUES(?,?,?,?)',(oid,who,'member',core.now()))
-    assert client.post(f'/api/organizations/{oid}/invites').status_code==400
-    assert client.delete(f'/api/organizations/{oid}/members/{u}').status_code==400
-    assert client.delete(f'/api/organizations/{oid}/members/{members[0]}').status_code==200
-    assert client.post(f'/api/organizations/{oid}/invites').status_code==200
 
-def test_parallel_enterprise_members_only_receive_one_monthly_grant(client,monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor
-    freeze(monkeypatch,datetime(2028,1,1,tzinfo=timezone.utc));register(client,'parallel-company-owner@example.test');oid=client.post('/api/organizations',json={'name':'并发企业'}).json()['id']
-    with db() as c:
-        w=c.execute('SELECT wallet_user_id FROM organizations WHERE id=?',(oid,)).fetchone()[0];order=purchase(c,w,'sub_business_6')
-    peers=[]
-    for i in range(2):
-        peer=TestClient(app);email=f'parallel-company-member-{i}@example.test';register(peer,email)
-        token=client.post(f'/api/organizations/{oid}/invites').json()['token'];assert peer.post('/api/organizations/join',json={'token':token}).status_code==200;peers.append((peer,email))
-    freeze(monkeypatch,datetime(2028,2,1,tzinfo=timezone.utc))
-    for peer,email in peers:assert peer.post('/api/login',json={'email':email,'password':'long-test-password'}).status_code==200
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        responses=list(pool.map(lambda pair:pair[0].get('/api/quota',params={'organization_id':oid}),peers))
-    assert all(r.status_code==200 and r.json()['display']=={'minutes':3600,'points':6400} for r in responses)
-    with db() as c:assert c.execute('SELECT COUNT(*) FROM billing_cycles WHERE order_id=? AND cycle=1',(order,)).fetchone()[0]==1
-    for peer,email in peers:peer.close()
 
 def test_prorated_upgrade_prices_cover_incremental_cost_at_every_tier_and_discount():
     from fractions import Fraction
     import math
-    operating={'lite':2,'standard':3,'pro':5,'business':20,'business_plus':80}
-    for group in [('lite','standard','pro'),('business','business_plus')]:
+    operating={'lite':2,'standard':3,'pro':5,}
+    for group in [('lite','standard','pro')]:
         for old_index,old in enumerate(group):
             for new in group[old_index+1:]:
                 high=PLANS['sub_'+new+'_1']

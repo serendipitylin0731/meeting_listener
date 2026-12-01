@@ -16,7 +16,7 @@ def split_bytes(text,limit):
         part.append(char);size+=n
     if part:yield ''.join(part)
 
-def summary_plan(segments):
+def summary_plan(segments,max_chunks=MAX_CHUNKS):
     if not segments:raise HTTPException(400,'请先完成转写')
     chunks=[];current=''
     for segment in segments:
@@ -30,7 +30,7 @@ def summary_plan(segments):
             current+=line
     if current:chunks.append(current)
     if not chunks:raise HTTPException(400,'没有可总结的发言内容')
-    if len(chunks)>MAX_CHUNKS:raise HTTPException(400,'本次转写超过自动纪要的处理上限')
+    if len(chunks)>max_chunks:raise HTTPException(400,'本次转写超过自动纪要的处理上限')
     units=1
     if len(chunks)>1:
         count=len(chunks);units=count
@@ -40,10 +40,9 @@ def summary_plan(segments):
     return chunks,units
 
 async def generate_summary_text(chunks):
-    system=('你是会议纪要助手。依据原始发言生成中文 Markdown 会议纪要，包括概述、议题、决策、行动任务、风险和待确认问题。'
+    system=('你是会议纪要助手。依据原始发言生成中文 Markdown 纪要，包括概述、议题、决策、后续安排、风险和待确认问题。'
             '每项具体结论引用原文标识及时间，例如 [片段ID 30秒]；没有依据则标记待确认，不要编造。'
-            '文末附一个 JSON 代码块，格式为 {"tasks":[{"title":"任务","owner":"负责人或空","due":"期限或空","source":"片段ID前8位"}]}，'
-            '只抽取确实有明确行动的任务，无任务时为空数组。')
+            '只输出可阅读的纪要正文，不要输出任务对象、JSON 或任何管理任务的数据结构。')
     async def call(instruction,content,max_tokens):
         result=await providers.chat([{'role':'system','content':instruction},{'role':'user','content':content}],max_tokens)
         if not isinstance(result,str) or not result.strip():raise RuntimeError('模型返回空纪要')

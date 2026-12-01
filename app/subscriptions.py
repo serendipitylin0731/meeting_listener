@@ -5,7 +5,7 @@ from datetime import datetime,timezone,timedelta
 from fastapi import HTTPException
 from .catalog import PLANS,token_quota,PERPETUAL_EXPIRY
 from .core import uid,now,add_months
-RANK={'lite':1,'standard':2,'pro':3,'business':1,'business_plus':2}
+RANK={'lite':1,'standard':2,'pro':3}
 
 def migrate_periods(c,userid=None):
     from .catalog import order_plan
@@ -42,10 +42,6 @@ def active_period(c,userid):
     refresh(c,userid)
     return c.execute('SELECT * FROM subscription_periods WHERE user_id=? AND retired=0 AND starts<=? AND ends>? ORDER BY starts DESC LIMIT 1',(userid,now(),now())).fetchone()
 
-def seat_limit(c,userid):
-    p=c.execute('SELECT plan_snapshot FROM subscription_periods WHERE user_id=? AND retired=0 AND starts<=? AND ends>? ORDER BY starts DESC LIMIT 1',(userid,now(),now())).fetchone()
-    return json.loads(p['plan_snapshot']).get('seats',5) if p else 5
-
 def period_view(c,userid):
     refresh(c,userid);result=[]
     for r in c.execute('SELECT * FROM subscription_periods WHERE user_id=? AND retired=0 AND ends>? ORDER BY starts',(userid,now())):
@@ -54,9 +50,7 @@ def period_view(c,userid):
 
 def quote(c,userid,actor,planid,mode='auto'):
     if planid not in PLANS:raise HTTPException(400,'套餐不存在')
-    plan=dict(PLANS[planid]);is_enterprise=bool(c.execute('SELECT 1 FROM organizations WHERE wallet_user_id=?',(userid,)).fetchone())
-    if plan['kind']=='subscription' and (plan.get('audience')=='enterprise')!=is_enterprise:raise HTTPException(400,'请选择对应账户的订阅')
-    if plan['kind']=='package' and plan.get('audience')=='enterprise' and not is_enterprise:raise HTTPException(400,'请在企业账户中购买企业大额包')
+    plan=dict(PLANS[planid])
     if plan['kind']=='subscription' and c.execute("SELECT 1 FROM orders WHERE user_id=? AND status='pending' AND payment_expires>? AND billing_kind='subscription'",(userid,now())).fetchone():raise HTTPException(409,'已有待支付的订阅订单，请先完成或等待过期')
     current=active_period(c,userid);future=c.execute('SELECT * FROM subscription_periods WHERE user_id=? AND retired=0 AND ends>? ORDER BY starts',(userid,now())).fetchall()
     current_plan=json.loads(current['plan_snapshot']) if current else None

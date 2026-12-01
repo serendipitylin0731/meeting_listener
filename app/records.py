@@ -8,7 +8,6 @@ router=APIRouter()
 class Draft(BaseModel):
     title:str=Field(min_length=1,max_length=200)
     description:str=Field(default='',max_length=2000)
-    organization_id:str|None=None
 class RecordingEdit(BaseModel):
     title:str=Field(min_length=1,max_length=200)
     tags:list[str]=Field(default_factory=list,max_length=12)
@@ -45,7 +44,7 @@ def recording_list(c,mid):
     return result
 
 def meeting_segments(c,mid):
-    return [dict(x) for x in c.execute("SELECT s.id,s.start_ms,s.end_ms,s.speaker,s.text,s.recording_id,COALESCE(r.title,'历史录音') recording_title FROM segments s LEFT JOIN recordings r ON r.id=s.recording_id WHERE s.meeting_id=? ORDER BY COALESCE(r.created,''),COALESCE(r.id,''),s.start_ms,s.rowid",(mid,))]
+    return [dict(x) for x in c.execute("SELECT s.id,s.start_ms,s.end_ms,s.speaker,s.speaker_id,s.speaker_override,s.text,s.recording_id,COALESCE(r.title,'历史录音') recording_title FROM segments s LEFT JOIN recordings r ON r.id=s.recording_id WHERE s.meeting_id=? ORDER BY COALESCE(r.created,''),COALESCE(r.id,''),s.start_ms,s.rowid",(mid,))]
 
 def sync_meeting(c,mid):
     m=c.execute('SELECT summary FROM meetings WHERE id=?',(mid,)).fetchone()
@@ -60,7 +59,7 @@ def sync_meeting(c,mid):
     c.execute('UPDATE meetings SET status=?,audio_path=?,original_path=?,duration=? WHERE id=?',(status,audio['audio_path'] if audio else None,audio['original_path'] if audio else None,sum(r['duration'] or 0 for r in rs),mid))
 
 def mark_changed(c,mid):
-    c.execute('UPDATE meetings SET summary_stale=1 WHERE id=?',(mid,))
+    c.execute("UPDATE meetings SET summary_stale=1,qa_fingerprint='' WHERE id=?",(mid,))
     c.execute("UPDATE proposals SET status='stale' WHERE meeting_id=? AND status='pending'",(mid,))
     sync_meeting(c,mid)
 
@@ -68,10 +67,9 @@ def ensure_idle(c,mid):
     if c.execute("SELECT 1 FROM recordings WHERE meeting_id=? AND status IN ('录音中','处理中')",(mid,)).fetchone() or c.execute("SELECT 1 FROM jobs WHERE meeting_id=? AND (status IN ('submitting','submitted') OR summary_state='queued')",(mid,)).fetchone():raise HTTPException(409,'会议有录音或纪要正在处理，请结束后再操作')
 
 @router.get('/api/meetings')
-def list_meetings(tag:str|None=None,organization_id:str|None=None,u=Depends(user)):
+def list_meetings(tag:str|None=None,u=Depends(user)):
     with db() as c:
-        from .organizations import wallet
-        owner=wallet(c,u['id'],organization_id)
+        owner=u['id']
         data=[]
         for row in c.execute('SELECT m.* FROM meetings m JOIN workspaces w ON w.id=m.workspace_id WHERE w.user_id=? ORDER BY m.created DESC,m.id',(owner,)):
             m=dict(row);m.pop('audio_path',None);m.pop('original_path',None)
@@ -83,15 +81,13 @@ def list_meetings(tag:str|None=None,organization_id:str|None=None,u=Depends(user
 @router.post('/api/meetings')
 def new_meeting(d:Draft,u=Depends(user)):
     with db() as c:
-        from .organizations import wallet
-        c.execute('BEGIN IMMEDIATE');mid=uid();wid=default_container(c,wallet(c,u['id'],d.organization_id))
+        c.execute('BEGIN IMMEDIATE');mid=uid();wid=default_container(c,u['id'])
         c.execute('INSERT INTO meetings(id,workspace_id,title,description,created) VALUES(?,?,?,?,?)',(mid,wid,d.title.strip(),d.description,now()))
     return {'id':mid}
 
 @router.get('/api/tags')
-def all_tags(organization_id:str|None=None,u=Depends(user)):
-    from .organizations import wallet
-    with db() as c:return [r[0] for r in c.execute('SELECT DISTINCT t.tag FROM recording_tags t JOIN recordings r ON r.id=t.recording_id JOIN meetings m ON m.id=r.meeting_id JOIN workspaces w ON w.id=m.workspace_id WHERE w.user_id=? ORDER BY t.tag',(wallet(c,u['id'],organization_id),))]
+def all_tags(u=Depends(user)):
+    with db() as c:return [r[0] for r in c.execute('SELECT DISTINCT t.tag FROM recording_tags t JOIN recordings r ON r.id=t.recording_id JOIN meetings m ON m.id=r.meeting_id JOIN workspaces w ON w.id=m.workspace_id WHERE w.user_id=? ORDER BY t.tag',(u['id'],))]
 
 @router.post('/api/meetings/{mid}/recordings/live')
 def new_live(mid:str,u=Depends(user)):
@@ -105,7 +101,9 @@ def edit_recording(rid:str,d:RecordingEdit,u=Depends(user)):
     tags=normalize_tags(d.tags)
     with db() as c:
         c.execute('BEGIN IMMEDIATE');r=own_recording(c,rid,u['id'])
-        c.execute('UPDATE recordings SET title=? WHERE id=?',(d.title.strip(),rid));c.execute('DELETE FROM recording_tags WHERE recording_id=?',(rid,))
+        c.execute('UPDATE recordings SET title=? WHERE id=?',(d.title.strip(),rid));
+        if d.title.strip()!=r['title']:mark_changed(c,r['meeting_id'])
+        c.execute('DELETE FROM recording_tags WHERE recording_id=?',(rid,))
         c.executemany('INSERT INTO recording_tags VALUES(?,?)',[(rid,t) for t in tags])
     return {'ok':True,'tags':tags}
 
@@ -114,11 +112,9 @@ def move_recording(rid:str,d:Target,u=Depends(user)):
     with db() as c:
         c.execute('BEGIN IMMEDIATE');r=own_recording(c,rid,u['id']);target=own_meeting(c,d.target_meeting_id,u['id']);source=r['meeting_id']
         if source==target['id']:raise HTTPException(400,'请选择另一场会议')
-        if c.execute('SELECT user_id FROM workspaces WHERE id=?',(target['workspace_id'],)).fetchone()[0]!=c.execute('SELECT w.user_id FROM workspaces w JOIN meetings m ON m.workspace_id=w.id WHERE m.id=?',(source,)).fetchone()[0]:raise HTTPException(409,'个人与企业录音不能相互移动')
+        if c.execute('SELECT user_id FROM workspaces WHERE id=?',(target['workspace_id'],)).fetchone()[0]!=c.execute('SELECT w.user_id FROM workspaces w JOIN meetings m ON m.workspace_id=w.id WHERE m.id=?',(source,)).fetchone()[0]:raise HTTPException(409,'不能移动其他用户的录音')
         ensure_idle(c,source);ensure_idle(c,target['id'])
-        sids=[x[0][:8] for x in c.execute('SELECT id FROM segments WHERE recording_id=?',(rid,))]
         c.execute('UPDATE recordings SET meeting_id=? WHERE id=?',(target['id'],rid));c.execute('UPDATE segments SET meeting_id=? WHERE recording_id=?',(target['id'],rid));c.execute('UPDATE jobs SET meeting_id=? WHERE recording_id=?',(target['id'],rid))
-        for sid in sids:c.execute('UPDATE tasks SET meeting_id=? WHERE meeting_id=? AND source=?',(target['id'],source,sid))
         mark_changed(c,source);mark_changed(c,target['id'])
     return {'ok':True,'meeting_id':target['id']}
 
@@ -127,9 +123,9 @@ def merge_meeting(mid:str,d:Target,u=Depends(user)):
     with db() as c:
         c.execute('BEGIN IMMEDIATE');source=own_meeting(c,mid,u['id']);target=own_meeting(c,d.target_meeting_id,u['id'])
         if mid==target['id']:raise HTTPException(400,'不能合并到自身')
-        if c.execute('SELECT user_id FROM workspaces WHERE id=?',(source['workspace_id'],)).fetchone()[0]!=c.execute('SELECT user_id FROM workspaces WHERE id=?',(target['workspace_id'],)).fetchone()[0]:raise HTTPException(409,'个人与企业会议不能相互合并')
+        if c.execute('SELECT user_id FROM workspaces WHERE id=?',(source['workspace_id'],)).fetchone()[0]!=c.execute('SELECT user_id FROM workspaces WHERE id=?',(target['workspace_id'],)).fetchone()[0]:raise HTTPException(409,'不能合并其他用户的会议')
         ensure_idle(c,mid);ensure_idle(c,target['id'])
-        for table in ('recordings','segments','tasks','summary_versions','jobs'):c.execute(f'UPDATE {table} SET meeting_id=? WHERE meeting_id=?',(target['id'],mid))
+        for table in ('recordings','segments','summary_versions','jobs'):c.execute(f'UPDATE {table} SET meeting_id=? WHERE meeting_id=?',(target['id'],mid))
         c.execute('UPDATE threads SET meeting_id=?,workspace_id=? WHERE meeting_id=?',(target['id'],target['workspace_id'],mid))
         c.execute("UPDATE proposals SET meeting_id=?,status=CASE WHEN status='pending' THEN 'stale' ELSE status END WHERE meeting_id=?",(target['id'],mid))
         if source['summary']:
