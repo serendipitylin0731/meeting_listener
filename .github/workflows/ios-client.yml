@@ -1,0 +1,47 @@
+name: iOS client
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build unsigned iPhone and iPad IPA
+        run: |
+          xcodebuild -quiet -project EvidenceFlow.xcodeproj -scheme EvidenceFlow -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          mkdir -p build/archive/Payload
+          ditto build/Build/Products/Release-iphoneos/EvidenceFlow.app build/archive/Payload/EvidenceFlow.app
+          lipo -verify_arch arm64 build/archive/Payload/EvidenceFlow.app/EvidenceFlow
+          cd build/archive
+          ditto -c -k --keepParent Payload EvidenceFlow-iOS-1.0.0-unsigned.ipa
+      - name: Start iPhone simulator
+        run: |
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          udid=$(python3 -c "import json,sys; devices=json.load(open(sys.argv[1]))['devices']; print(next(d['udid'] for k in sorted(devices,reverse=True) if '.iOS-' in k for d in devices[k] if d['name'].startswith('iPhone')))" "$RUNNER_TEMP/devices.json")
+          echo "EF_SIM=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+      - name: Install and launch simulator build
+        run: |
+          xcodebuild -quiet -project EvidenceFlow.xcodeproj -scheme EvidenceFlow -configuration Release -destination "id=$EF_SIM" -derivedDataPath build CODE_SIGN_IDENTITY=- build
+          xcrun simctl bootstatus "$EF_SIM" -b
+          xcrun simctl install "$EF_SIM" build/Build/Products/Release-iphonesimulator/EvidenceFlow.app
+          output=$(xcrun simctl launch "$EF_SIM" cn.serendipitylin.meeting.ios)
+          echo "$output"
+          pid="${output##*: }"
+          sleep 8
+          kill -0 "$pid"
+          xcrun simctl io "$EF_SIM" screenshot "$RUNNER_TEMP/ios-launch.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned
+          path: ios/build/archive/*.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-screen
+          path: ${{ runner.temp }}/ios-launch.png
